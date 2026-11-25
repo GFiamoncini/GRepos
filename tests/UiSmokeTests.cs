@@ -91,6 +91,39 @@ public class UiSmokeTests
         janela.Close();
     }
 
+    /// <summary>
+    /// Token colado e o Salvar de baixo clicado no lugar do "Salvar conta e token": antes a
+    /// janela fechava e o token sumia. Sem usuário o token não tem dono, então a janela fica
+    /// aberta, na seção Contas, dizendo isso. O usuário fica vazio de propósito: assim o
+    /// SalvarCredencialAsync recusa antes de chamar o git, e nada chega ao gerenciador de
+    /// credenciais de quem roda o teste.
+    /// </summary>
+    [AvaloniaFact]
+    public void Preferencias_nao_descartam_o_token_colado_ao_salvar()
+    {
+        var janela = new SettingsWindow(new MainViewModel(new FakeDialogs()));
+        janela.Show();
+
+        var caixas = janela.GetVisualDescendants().OfType<TextBox>().ToList();
+        var token = caixas.First(t => t.PasswordChar == '●');
+        var usuario = caixas[caixas.IndexOf(token) - 1];
+        Assert.Matches("usuário no GitHub|conta a adicionar", usuario.Watermark ?? "");
+        usuario.Text = "";
+        token.Text = "ghp_FALSO";
+        Assert.False(token.IsEffectivelyVisible); // abriu na primeira seção, não na Contas
+
+        var salvar = janela.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Salvar");
+        salvar.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Assert.True(janela.IsVisible);
+        Assert.Equal("ghp_FALSO", token.Text);
+        Assert.True(token.IsEffectivelyVisible); // levou à seção Contas, onde está o aviso
+        Assert.Contains(janela.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.Text == "✕ Informe o usuário." && t.IsEffectivelyVisible);
+        janela.Close();
+    }
+
     private static void Render(Control view, object dataContext)
     {
         var window = new Window { Width = 1200, Height = 800, Content = view };

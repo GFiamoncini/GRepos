@@ -163,6 +163,15 @@ public abstract class DialogWindow : Window
     /// aparece à direita. As outras continuam montadas (só escondidas), então o que foi
     /// digitado numa seção não se perde ao visitar outra, e o Salvar lê todas.
     /// </summary>
+    private ListBox? _listaDeSecoes;
+
+    /// <summary>Mostra a seção pelo nome, para um erro do Salvar aparecer onde está o campo.</summary>
+    protected void IrParaSecao(string nome)
+    {
+        if (_listaDeSecoes?.ItemsSource is IList<string> nomes && nomes.IndexOf(nome) is var i and >= 0)
+            _listaDeSecoes.SelectedIndex = i;
+    }
+
     protected void ComposeEmSecoes(string heading, IReadOnlyList<(string Nome, IEnumerable<Control> Corpo)> secoes,
         IEnumerable<Control> footer)
     {
@@ -210,6 +219,7 @@ public abstract class DialogWindow : Window
             rolagem.Offset = default; // seção nova começa do topo, não onde a anterior parou
         };
         lista.SelectedIndex = 0;
+        _listaDeSecoes = lista;
 
         var foot = new StackPanel
         {
@@ -1265,12 +1275,21 @@ public sealed class SettingsWindow : DialogWindow
             }
             catch (Exception ex)
             {
-                situacao.Classes.Set("faint", false);
-                situacao.FontWeight = FontWeight.SemiBold;
-                situacao.Foreground = new SolidColorBrush(Color.Parse("#E5534B"));
-                situacao.Text = "✕ " + ex.Message;
+                MostrarErro(ex.Message);
             }
         }
+
+        void MostrarErro(string mensagem)
+        {
+            situacao.Classes.Set("faint", false);
+            situacao.FontWeight = FontWeight.SemiBold;
+            situacao.Foreground = new SolidColorBrush(Color.Parse("#E5534B"));
+            situacao.Text = "✕ " + mensagem;
+        }
+
+        // o texto do gerenciador é montado mais abaixo; depois de salvar ele precisa dizer
+        // que a credencial foi encontrada, e não seguir com o "nenhuma credencial" da abertura
+        Func<Task>? atualizarGerenciador = null;
 
         // uma linha por conta: situação do token, nome, e as ações dela
         async void MontarContas()
@@ -1359,6 +1378,7 @@ public sealed class SettingsWindow : DialogWindow
             if (principal.Length == 0) principal = conta;
             usuario.Text = "";
             MontarContas();
+            if (atualizarGerenciador is not null) await atualizarGerenciador();
             return "Token salvo para " + conta;
         });
 
@@ -1405,6 +1425,7 @@ public sealed class SettingsWindow : DialogWindow
                 {
                     helperTexto.Text = "Nenhum gerenciador configurado no git — a autenticação é " +
                                        "pedida a cada envio. Configure para guardar uma vez só.";
+                    configurarHelper.Content = GitHubService.RotuloDoHelperPadrao;
                     configurarHelper.IsEnabled = true;
                 }
                 else
@@ -1414,7 +1435,13 @@ public sealed class SettingsWindow : DialogWindow
                         : conta.Length == 0
                             ? "Cadastre uma conta acima para o git achar a credencial certa."
                             : $"Nenhuma credencial guardada para {conta} ainda — salve o token acima.");
-                    configurarHelper.IsEnabled = !atual.Contains(GitHubService.HelperPadrao, StringComparison.Ordinal);
+                    // desativado sem dizer por quê parecia travado: quando já é o que o git
+                    // usa, o botão diz isso
+                    var emUso = atual.Contains(GitHubService.HelperPadrao, StringComparison.Ordinal);
+                    configurarHelper.Content = emUso
+                        ? GitHubService.RotuloDoHelperEmUso(GitHubService.HelperPadrao, Plataforma.Windows)
+                        : GitHubService.RotuloDoHelperPadrao;
+                    configurarHelper.IsEnabled = !emUso;
                 }
             }
             catch (Exception ex)
@@ -1422,6 +1449,7 @@ public sealed class SettingsWindow : DialogWindow
                 helperTexto.Text = "Não foi possível consultar o git: " + ex.Message;
             }
         }
+        atualizarGerenciador = AtualizarHelperAsync;
 
         configurarHelper.Click += async (_, _) =>
         {
@@ -1442,11 +1470,30 @@ public sealed class SettingsWindow : DialogWindow
         var close = Btn("Fechar");
         var save = Btn("Salvar", true);
         close.Click += (_, _) => Close();
-        save.Click += (_, _) =>
+        save.Click += async (_, _) =>
         {
             // conta digitada e não salva também entra: o token dela pode já estar no
             // gerenciador, guardado pelo próprio git
             var digitada = (usuario.Text ?? "").Trim();
+
+            // Token colado e este Salvar no lugar do "Salvar conta e token": a janela fechava
+            // e o token sumia sem aviso — a conta entrava na lista, mas com ✕, e o envio
+            // seguia sem credencial. Agora ele é guardado; se não der, a janela fica aberta.
+            if (!string.IsNullOrWhiteSpace(token.Text))
+            {
+                try
+                {
+                    await GitHubService.SalvarCredencialAsync(digitada, token.Text);
+                    token.Text = "";
+                }
+                catch (Exception ex)
+                {
+                    IrParaSecao("Contas");
+                    MostrarErro(ex.Message);
+                    return;
+                }
+            }
+
             if (digitada.Length > 0 && !contas.Contains(digitada, StringComparer.OrdinalIgnoreCase))
                 contas.Add(digitada);
             if (principal.Length == 0) principal = contas.FirstOrDefault() ?? "";

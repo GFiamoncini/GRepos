@@ -451,6 +451,18 @@ public static class GitHubService
     };
 
     /// <summary>
+    /// O mesmo botão quando o helper já é o que o git usa. Ele fica desativado, e sem
+    /// dizer por quê parecia travado.
+    /// </summary>
+    public static string RotuloDoHelperEmUso(string helper, bool windows) => helper switch
+    {
+        _ when windows => "✓ Gerenciador de Credenciais do Windows em uso",
+        "manager" => "✓ Git Credential Manager em uso",
+        "libsecret" => "✓ Chaveiro do sistema (libsecret) em uso",
+        _ => "✓ ~/.git-credentials em uso (texto puro)",
+    };
+
+    /// <summary>
     /// Aponta o git global para o <see cref="HelperPadrao"/>. É o que faz a
     /// autenticação ser pedida uma vez só: sem helper, o git esquece o token a cada push.
     /// </summary>

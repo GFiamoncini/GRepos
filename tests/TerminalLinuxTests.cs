@@ -95,4 +95,14 @@ public class TerminalLinuxTests
         Assert.Contains("libsecret", GitHubService.RotuloDoHelper("libsecret", windows: false));
         Assert.Contains("Windows", GitHubService.RotuloDoHelper("manager", windows: true));
     }
+
+    [Fact]
+    public void BotaoDoHelperJaEmUsoDizIssoEmVezDeParecerTravado()
+    {
+        Assert.Equal("✓ Chaveiro do sistema (libsecret) em uso", GitHubService.RotuloDoHelperEmUso("libsecret", windows: false));
+        Assert.Contains("texto puro", GitHubService.RotuloDoHelperEmUso("store", windows: false));
+        Assert.Contains("Windows", GitHubService.RotuloDoHelperEmUso("manager", windows: true));
+        Assert.All(new[] { "manager", "libsecret", "store" }, h =>
+            Assert.EndsWith("em uso", GitHubService.RotuloDoHelperEmUso(h, windows: false).Replace(" (texto puro)", "")));
+    }
 }

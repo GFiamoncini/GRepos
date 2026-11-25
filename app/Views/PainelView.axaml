@@ -163,7 +163,7 @@
                       ToolTip.Tip="Recolher ou abrir o grupo (vale também para a árvore)">
                 <StackPanel Orientation="Horizontal" Spacing="7">
                   <TextBlock Text="{Binding Chevron}" FontSize="8" Classes="faint" Width="10"
-                             FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets,Segoe UI Symbol"
+                             FontFamily="{DynamicResource IconFont}"
                              VerticalAlignment="Center" />
                   <Ellipse Width="8" Height="8" VerticalAlignment="Center"
                            Fill="{Binding Cor, Converter={x:Static local:Converters.StringToBrush}}" />
@@ -226,7 +226,7 @@
                     </StackPanel>
                     <TextBlock Grid.Column="2" Text="{Binding Seta}" FontSize="9" Classes="faint"
                                Margin="8,0,0,0" VerticalAlignment="Center"
-                               FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets,Segoe UI Symbol" />
+                               FontFamily="{DynamicResource IconFont}" />
                   </Grid>
 
                   <!-- segunda linha: branch, esteira e PRs, tudo como texto corrido -->

@@ -1,3 +1,4 @@
+using System;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -12,6 +13,10 @@ public partial class PaletaWindow : Window
     public PaletaWindow()
     {
         InitializeComponent();
+
+        // no Windows, a moldura fina do sistema; fora dele a JanelaDoLinux dá o fio e os
+        // cantos, sem a barra (a classe semBarra do XAML)
+        if (OperatingSystem.IsWindows()) SystemDecorations = SystemDecorations.BorderOnly;
     }
 
     public PaletaWindow(PaletaViewModel vm) : this()

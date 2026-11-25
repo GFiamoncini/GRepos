@@ -49,7 +49,7 @@
                 Padding="10,4" Command="{Binding AlternarCommand}">
           <StackPanel Orientation="Horizontal" Spacing="7">
             <TextBlock Text="{Binding Chevron}" FontSize="8" Classes="faint" Width="10"
-                       FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets,Segoe UI Symbol"
+                       FontFamily="{DynamicResource IconFont}"
                        VerticalAlignment="Center" />
             <Ellipse Width="8" Height="8" VerticalAlignment="Center"
                      Fill="{Binding Cor, Converter={x:Static local:Converters.ResourceBrush}}" />

@@ -6,4 +6,7 @@ Comment=Cliente Git para muitos repositórios ao mesmo tempo
 Exec=grepos
 Icon=grepos
 Terminal=false
+StartupNotify=false
+# a classe que o Avalonia dá à janela (o nome do assembly): agrupa a janela aberta no ícone fixado
+StartupWMClass=GRepos
 Categories=Development;RevisionControl;

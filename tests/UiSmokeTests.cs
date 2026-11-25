@@ -191,7 +191,8 @@ public class UiSmokeTests
     public void Selecao_no_markdown_renderizado_atravessa_os_blocos()
     {
         var view = new MarkdownView { Markdown = "# TESTE\n\nPrimeiro parágrafo.\n\nSegundo parágrafo, o último." };
-        var window = new Window { Width = 600, Height = 400, Content = view };
+        // longe da beirada: no Linux os 5 de cada lado redimensionam a janela (JanelaDoLinux)
+        var window = new Window { Width = 600, Height = 400, Content = new Border { Padding = new Thickness(20), Child = view } };
         window.Show();
         window.Measure(new Size(600, 400));
         window.Arrange(new Rect(0, 0, 600, 400));

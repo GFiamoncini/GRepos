@@ -62,6 +62,7 @@ As funções são as mesmas; muda o que cada sistema tem de seu:
 | Diff externo | Beyond Compare, WinMerge, Meld… pela pasta de instalação | `bcompare`, `meld`, `kdiff3`, `code`… pelo PATH, ou o comando que você informar |
 | Token do GitHub | Gerenciador de Credenciais do Windows | o helper do git: Git Credential Manager, senão o chaveiro (`libsecret`), senão `~/.git-credentials` |
 | Workspace | `%APPDATA%\GRepos` | `~/.config/GRepos` |
+| Barra da janela | a do Windows | a do próprio app, com os botões no lado e na ordem do GNOME (`button-layout`) |
 
 ## Como usar
 

@@ -113,6 +113,9 @@
       </ResourceDictionary.ThemeDictionaries>
 
       <FontFamily x:Key="MonoFont">Cascadia Mono,Consolas,Courier New,monospace</FontFamily>
+      <!-- os ícones: a Segoe no Windows; fora dele, a GRepos Glifos (os desenhos da Fluent UI
+           System Icons nos mesmos códigos, gerada por ferramentas/glifos/gerar.py) -->
+      <FontFamily x:Key="IconFont">Segoe Fluent Icons,Segoe MDL2 Assets,Segoe UI Symbol,avares://GRepos/Assets/Fontes#GRepos Glifos</FontFamily>
       <x:Double x:Key="RowHeight">26</x:Double>
     </ResourceDictionary>
   </Styles.Resources>
@@ -315,7 +318,7 @@
 
   <!-- botão só de ícone: a legenda vive no ToolTip -->
   <Style Selector="Button.icon">
-    <Setter Property="FontFamily" Value="Segoe Fluent Icons,Segoe MDL2 Assets,Segoe UI Symbol" />
+    <Setter Property="FontFamily" Value="{DynamicResource IconFont}" />
     <Setter Property="FontSize" Value="14" />
     <Setter Property="Width" Value="30" />
     <Setter Property="Height" Value="28" />

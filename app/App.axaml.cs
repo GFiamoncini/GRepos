@@ -1,3 +1,4 @@
+using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -10,7 +11,14 @@ namespace GRepos;
 
 public partial class App : Application
 {
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+
+        // fora do Windows a moldura é do app, como no GTerm: a barra que o GNOME põe nas
+        // janelas X11 não segue o tema (ver JanelaDoLinux)
+        if (!OperatingSystem.IsWindows()) Styles.Add(JanelaDoLinux.Estilo());
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

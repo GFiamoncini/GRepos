@@ -32,6 +32,9 @@ internal static class IsolamentoDoWorkspace
         // executável dos testes fica em bin/, que é do projeto
         WorkspaceStore.PastaDoAppDeTeste = Path.Combine(raiz, "app");
         Directory.CreateDirectory(WorkspaceStore.PastaDoAppDeTeste);
+
+        // os botões da janela no Linux saem do gsettings da máquina: nos testes, o layout fixo
+        GRepos.Views.BotoesDoGnome.LerLayout = () => GRepos.Views.BotoesDoGnome.LayoutPadrao;
     }
 }
 

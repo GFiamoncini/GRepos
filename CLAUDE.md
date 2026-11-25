@@ -88,6 +88,19 @@ O código é um só; o que é de cada sistema fica atrás de `OperatingSystem.Is
   letra de unidade (`C:\...`) não é caminho no Linux — `Path.GetFileName` não o parte.
 - **Release**: o nome do arquivo do Linux termina em `-linux-x64-standalone`; é por esse
   fim que `Atualizador.SufixoStandalone` acha o que baixar. Mudou um, mude o outro.
+- **Moldura da janela**: no Linux toda janela fica sem a moldura do sistema e ganha a do
+  app, como a do GTerm — `JanelaDoLinux`, um template de `Window` que o `App` liga por
+  estilo fora do Windows: barra com o título e os botões do GNOME (`BotoesDoGnome`, cópia
+  do GTerm: corrigiu num, corrija no outro), cantos de 15, fio em volta e 5 de beirada que
+  redimensiona **por cima do conteúdo** (clique em x < 5 é da beirada, não do controle).
+  Diálogo modal só tem o fechar; a janela com a classe `semBarra` (a paleta) fica sem barra.
+  Os testes rodam com o estilo no Linux também: conteúdo fica 35 abaixo do topo da janela.
+- **Ícones**: a Segoe só existe no Windows. A fonte de ícone é sempre
+  `{DynamicResource IconFont}`, nunca a lista escrita direto: ela termina na `GRepos Glifos`
+  (`Assets/Fontes`), os desenhos da Fluent UI System Icons (MIT) nos mesmos códigos.
+  Glifo novo da Segoe ganha uma linha em `ferramentas/glifos/gerar.py`, e a fonte é gerada
+  de novo; `GlifosDoLinuxCobremOsDoWindows` procura os códigos no código-fonte e avisa
+  quando falta algum.
 
 ## Regras
 

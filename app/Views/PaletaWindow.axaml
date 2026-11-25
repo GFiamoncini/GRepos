@@ -7,7 +7,7 @@
         x:DataType="vm:PaletaViewModel"
         Title="Ir para" Width="620" Height="420" CanResize="False"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        SystemDecorations="BorderOnly"
+        Classes="semBarra"
         Background="{DynamicResource BgPanel}">
 
   <Grid RowDefinitions="Auto,*,Auto" Margin="10">

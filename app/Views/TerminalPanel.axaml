@@ -3,6 +3,7 @@
              xmlns:vm="using:GRepos.ViewModels"
              xmlns:svc="using:GRepos.Services"
              xmlns:term="using:AvaloniaTerminal"
+             xmlns:views="using:GRepos.Views"
              x:Class="GRepos.Views.TerminalPanel"
              x:DataType="vm:MainViewModel">
 
@@ -40,7 +41,7 @@
             <term:TerminalControl Model="{Binding Modelo}" IsVisible="{Binding Ativa}"
                                   RightClickAction="CopyOrPaste" CaretStyle="Bar"
                                   DefaultBackground="{DynamicResource Bg}" CaretBrush="{DynamicResource Text}"
-                                  FontFamily="Cascadia Mono, Consolas" FontSize="13" />
+                                  FontFamily="{x:Static views:TerminalPanel.Fonte}" FontSize="13" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>

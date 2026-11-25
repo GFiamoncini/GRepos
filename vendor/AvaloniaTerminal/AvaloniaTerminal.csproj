@@ -21,4 +21,8 @@
     <PackageReference Include="XTerm.NET" Version="1.0.12" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="GRepos.Tests" />
+  </ItemGroup>
+
 </Project>

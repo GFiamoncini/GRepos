@@ -127,8 +127,13 @@ public static class MensagensGit
         // "unable to access" não entra: o git escreve isso também em 403, 404 e credencial recusada
         if (Tem("Could not resolve host") || Tem("Failed to connect") || Tem("Connection timed out") || Tem("Could not connect"))
             return new Aviso(titulo, "Sem conexão com o servidor. Confira a internet ou a VPN e tente de novo.");
-        if (Tem("Authentication failed") || Tem("could not read Username") || Tem("Invalid username or"))
+        if (Tem("Authentication failed") || Tem("Invalid username or"))
             return new Aviso(titulo, "O GitHub não aceitou a credencial. Confira o usuário e o token em Preferências → Contas.");
+        // aqui o GitHub nem chegou a ver credencial: o git não achou nenhuma guardada e não
+        // tinha a quem perguntar (sem terminal, ou com GIT_TERMINAL_PROMPT=0)
+        if (Tem("could not read Username") || Tem("could not read Password"))
+            return new Aviso(titulo, "O git não achou credencial guardada para esta conta. Salve o token em " +
+                                     "Preferências → Contas e confira, lá, se há um gerenciador de credenciais configurado.");
         if (Tem("Permission denied") || Tem("Write access to repository not granted") || Tem("returned error: 403"))
             return new Aviso(titulo, "Sua conta não tem permissão de escrita neste repositório.");
         if (Tem("Repository not found") || Tem("returned error: 404"))

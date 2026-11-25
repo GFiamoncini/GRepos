@@ -722,7 +722,7 @@ public sealed class RepoConfigWindow : DialogWindow
         void AtualizarPrevia()
         {
             dicaUrl.Text = "{{user}} vira " +
-                (usuarioConta.Length > 0 ? $"“{usuarioConta}”" : "o usuário de Preferências → Autenticação") +
+                (usuarioConta.Length > 0 ? $"“{usuarioConta}”" : "a conta principal de Preferências → Contas") +
                 ". O token não vai no link.";
             var texto = RemotoConfig.Previa(remotoAtual, urlBox.Text, usuarioConta);
             previa.Text = texto ?? "";
@@ -733,14 +733,14 @@ public sealed class RepoConfigWindow : DialogWindow
         {
             if (usuarioConta.Length == 0)
             {
-                autenticacao.Text = "✗ Nenhuma conta do GitHub em Preferências → Autenticação.";
+                autenticacao.Text = "✗ Nenhuma conta do GitHub em Preferências → Contas.";
                 return;
             }
 
             var temToken = !string.IsNullOrEmpty(await GitHubService.TokenDoUsuarioAsync(usuarioConta));
             autenticacao.Text = temToken
                 ? $"✓ O git usa o token da conta “{usuarioConta}”, guardado {Plataforma.OndeFicaOToken}."
-                : $"✗ Nenhum token salvo para “{usuarioConta}”. Salve em Preferências → Autenticação.";
+                : $"✗ Nenhum token salvo para “{usuarioConta}”. Salve em Preferências → Contas.";
         }
 
         conta.SelectionChanged += async (_, _) =>

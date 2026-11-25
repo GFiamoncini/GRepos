@@ -348,14 +348,30 @@ public static class GitHubService
         if (string.IsNullOrWhiteSpace(usuario)) throw new ArgumentException("Informe o usuário.");
         if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("Informe o token.");
 
+        // Sem helper, o "git credential approve" sai com sucesso e não guarda nada: a tela
+        // dizia "Token salvo", a conta seguia com ✕ e o envio falhava pedindo senha. Pior no
+        // RemotoConfig, que tira o token do link confiando que ele ficou guardado aqui.
+        var helper = await HelperAsync();
+        if (helper.Length == 0)
+            throw new InvalidOperationException(
+                "O git não tem gerenciador de credenciais configurado, então o token não ficaria " +
+                $"guardado em lugar nenhum. Configure um em Preferências → Contas (“{RotuloDoHelperPadrao}”) " +
+                "e salve o token de novo.");
+
         await GitService.RunWithEnvAsync(
             System.IO.Path.GetTempPath(),
             new[] { "credential", "approve" },
             $"protocol=https\nhost=github.com\nusername={usuario.Trim()}\npassword={token.Trim()}\n\n",
             ("GCM_INTERACTIVE", "never"), ("GIT_TERMINAL_PROMPT", "0"));
 
-        Tokens[usuario.Trim()] = token.Trim();
+        // Um helper que existe e não guarda (chaveiro indisponível, por exemplo) dá no
+        // mesmo, e só a leitura de volta mostra: é a mesma consulta que o envio fará.
+        Tokens.TryRemove(usuario.Trim(), out _);
         Cache.Clear();
+        if (string.IsNullOrEmpty(await TokenAsync(usuario.Trim())))
+            throw new InvalidOperationException(
+                $"O gerenciador de credenciais do git ({helper}) não guardou o token: ao consultar " +
+                "de volta, ele não devolveu nada para esta conta.");
     }
 
     public static async Task RemoverCredencialAsync(string usuario)
@@ -398,8 +414,10 @@ public static class GitHubService
     /// <summary>
     /// Helper que o botão das preferências configura. No Windows é o Gerenciador de
     /// Credenciais, que o git &gt;= 2.39 chama de "manager"; no Linux, o melhor instalado.
+    /// Calculado a cada consulta: quem instala o libsecret com o app aberto vê a opção
+    /// ao reabrir as Preferências, sem reiniciar.
     /// </summary>
-    public static string HelperPadrao { get; } =
+    public static string HelperPadrao =>
         OperatingSystem.IsWindows() ? "manager" : HelperDoLinux();
 
     /// <summary>
@@ -574,7 +592,7 @@ public static class GitHubService
             throw new InvalidOperationException(
                 $"GitHub respondeu {(int)resp.StatusCode} ao consultar {oque}." +
                 (resp.StatusCode == System.Net.HttpStatusCode.NotFound
-                    ? " Repositório privado costuma exigir token em Preferências → Autenticação."
+                    ? " Repositório privado costuma exigir token em Preferências → Contas."
                     : ""));
 
         return await resp.Content.ReadAsStringAsync();
@@ -698,7 +716,7 @@ public static class GitHubService
         var token = await TokenAsync(usuario);
         if (string.IsNullOrEmpty(token))
             throw new InvalidOperationException(
-                "Nenhum token encontrado. Configure em Preferências → Autenticação.");
+                "Nenhum token encontrado. Configure em Preferências → Contas.");
 
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -760,7 +778,7 @@ public static class GitHubService
     {
         if (string.IsNullOrWhiteSpace(login))
             throw new InvalidOperationException(
-                "Informe o usuário do GitHub em Preferências → Autenticação.");
+                "Informe o usuário do GitHub em Preferências → Contas.");
 
         login = login.Trim();
         // as duas consultas saem juntas: uma não depende da outra, e em sequência o
@@ -1115,7 +1133,7 @@ public static class GitHubService
         var token = await TokenAsync(usuario);
         if (string.IsNullOrEmpty(token))
             throw new InvalidOperationException(
-                "Nenhum token encontrado. Configure em Preferências → Autenticação.");
+                "Nenhum token encontrado. Configure em Preferências → Contas.");
 
         using var req = new HttpRequestMessage(metodo, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

@@ -78,6 +78,9 @@ public class MensagensGitTests
     [InlineData("puxar", "CONFLICT (content): Merge conflict in a.pas\nAutomatic merge failed; fix conflicts and then commit the result.", "Parou em conflito")]
     [InlineData("puxar", "fatal: Need to specify how to reconcile divergent branches.", "commits dos dois lados")]
     [InlineData("obter", "fatal: Authentication failed for 'https://github.com/x/y.git/'", "não aceitou a credencial")]
+    [InlineData("enviar", "remote: Invalid username or token. Password authentication is not supported for Git operations.\nfatal: Authentication failed for 'https://github.com/x/y.git/'", "não aceitou a credencial")]
+    [InlineData("enviar", "fatal: could not read Password for 'https://fulano@github.com': No such device or address", "não achou credencial guardada")]
+    [InlineData("enviar", "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "não achou credencial guardada")]
     public void Erro_conhecido_do_git_vira_explicacao(string operacao, string mensagem, string esperado)
     {
         var aviso = MensagensGit.Erro(operacao, mensagem);

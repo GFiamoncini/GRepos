@@ -1,10 +1,16 @@
-## 1.0.0.40 — 07/10/2026
+## 1.0.0.40 — 29/11/2026
 - **GRepos no Linux**: o aplicativo agora roda também no Linux, com as mesmas telas e funções. A release traz dois arquivos a mais, `GRepos-<versão>-linux-x64` e `GRepos-<versão>-linux-x64-standalone`.
 - No Linux, o terminal embutido abre o seu shell; **Em janela** abre o emulador de terminal instalado, que dá para fixar em Preferências → Terminal.
 - No Linux, o botão **Local** abre o gerenciador de arquivos, e o diff externo acha `meld`, `kdiff3`, `bcompare` ou o VS Code sozinho — ou usa o comando que você informar.
 - No Linux, Preferências → Autenticação oferece o melhor gerenciador de credenciais instalado e avisa quando a única opção guarda o token em texto puro.
 - A atualização automática baixa o arquivo do sistema em uso e passa a procurar as versões novas em `GFiamoncini/GRepos`.
 - As mensagens do git são lidas corretamente mesmo quando o sistema está em português.
+- No Linux, as janelas ganharam barra própria, com o título e os botões no lado e na ordem do GNOME, cantos arredondados e bordas que redimensionam. Os ícones, que apareciam trocados, agora vêm com o aplicativo, e a janela aberta se agrupa no ícone fixado na dock.
+- **Adicionar repositório**: quando o git recusa a pasta por ser de outro dono (no Linux, todo disco NTFS montado), o diálogo explica o motivo e oferece **Confiar neste repositório**. Uma pasta digitada, sem usar o Procurar, também é conferida: antes o **Adicionar** não fazia nada.
+- Terminal embutido: muita saída é processada bem mais rápido, e a janela não trava mais enquanto ela chega. Acentos não viram mais "�" quando chegam divididos.
+- Terminal embutido no Linux: o cursor acompanha o texto ao digitar, e o Claude Code não deixa mais o texto sublinhado nem escrito por cima do alto da tela.
+- Contas: o token só é dado como salvo quando o git realmente o guardou. Sem um gerenciador de credenciais configurado, a tela avisa, em vez de dizer "Token salvo" e o envio falhar depois.
+- Preferências: o **Salvar** do rodapé também guarda o token colado. Antes só o botão **Salvar conta e token** fazia isso, e o token sumia sem aviso.
 
 ## 1.0.0.39 — 07/10/2026
 - Histórico: botão **Markdown** mostra a mensagem do commit renderizada (título, lista, link clicável). A escolha é lembrada.

@@ -2199,9 +2199,17 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Versão em execução, quando carimbada pelo workflow; vazia em build local.</summary>
-    public static string VersaoEmUso => Rotulos.VersaoPublicada(
+    public static string VersaoEmUso => VersaoEmUsoDeTeste ?? Rotulos.VersaoPublicada(
         typeof(MainViewModel).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+    /// <summary>
+    /// Fixada pelos testes (vazia: build local). O carimbo depende de quem compilou: na
+    /// esteira o VERSION do job vira a propriedade Version do MSBuild, e com versão cada
+    /// InitAsync consultava a API do GitHub e gravava o workspace quando ela respondia —
+    /// às vezes já na pasta do teste seguinte.
+    /// </summary>
+    internal static string? VersaoEmUsoDeTeste { get; set; }
 
     /// <summary>
     /// Procura release nova. Build local não é avisado (não tem versão para comparar), e a

@@ -176,6 +176,16 @@ public class WorkspaceStoreTests
         }
     }
 
+    /// <summary>
+    /// Com versão, cada InitAsync vai à API do GitHub e grava o workspace quando ela responde,
+    /// talvez já na pasta de outro teste. Na esteira o VERSION do job carimbava a versão.
+    /// </summary>
+    [Fact]
+    public void Os_testes_rodam_como_build_local_compile_quem_compilar()
+    {
+        Assert.Equal("", GRepos.ViewModels.MainViewModel.VersaoEmUso);
+    }
+
     [Fact]
     public void Sem_arquivo_ao_lado_do_executavel_o_workspace_fica_no_perfil()
     {

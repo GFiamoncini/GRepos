@@ -35,6 +35,12 @@ internal static class IsolamentoDoWorkspace
 
         // os botões da janela no Linux saem do gsettings da máquina: nos testes, o layout fixo
         GRepos.Views.BotoesDoGnome.LerLayout = () => GRepos.Views.BotoesDoGnome.LayoutPadrao;
+
+        // Sempre build local, compile quem compilar. Na esteira do Linux o VERSION do job
+        // carimbava a versão; aí cada InitAsync ia à API do GitHub atrás de atualização e,
+        // quando ela respondia, o view model de um teste já encerrado gravava o workspace
+        // dele na pasta do GREPOS_HOME seguinte. A janela abria com o tamanho do outro.
+        GRepos.ViewModels.MainViewModel.VersaoEmUsoDeTeste = "";
     }
 }
 

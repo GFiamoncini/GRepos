@@ -452,6 +452,20 @@ public class EsteiraTests
     }
 
     [Fact]
+    public void Barra_de_status_mostra_so_a_versao_e_a_data_so_no_build_local()
+    {
+        var arquivo = new DateTime(2026, 11, 29, 16, 33, 0);
+
+        // baixado da Release: a data é a do download, e o "build" parecia de desenvolvimento
+        Assert.Equal("versão 1.0.0.40", Rotulos.TextoDaVersao("1.0.0.40", arquivo));
+        Assert.Equal("versão 1.0.0.40-dev.3", Rotulos.TextoDaVersao("1.0.0.40-dev.3", arquivo));
+
+        // build local não tem versão: a data do executável é o que confere o aberto
+        Assert.Equal("build 29/11 16:33", Rotulos.TextoDaVersao("", arquivo));
+        Assert.Equal("", Rotulos.TextoDaVersao("", null));
+    }
+
+    [Fact]
     public void Quando_e_duracao_viram_texto_curto()
     {
         var agora = new DateTime(2026, 9, 30, 12, 0, 0, DateTimeKind.Utc);

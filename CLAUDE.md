@@ -60,7 +60,8 @@ push na main (artefato de 30 dias) e, num push de tag `1.0.0.N`, publica a Relea
 **Sempre publicar com `-o dist`.** Sem isso o `dotnet publish -r win-x64` grava em
 `app/bin/Release/net8.0/win-x64/publish/`, e sobra um executável antigo em
 `app/bin/Release/net8.0/` — já aconteceu de o usuário abrir o errado e testar a versão
-velha. A barra de status mostra a data do executável em uso, justamente para conferir.
+velha. A barra de status mostra a data do executável em uso, justamente para conferir —
+no build local; o da Release mostra só a versão carimbada (a data seria a do download).
 
 **Notas da versão.** Antes de criar a tag `1.0.0.N`, acrescente a versão no topo de
 `app/Assets/notas-da-versao.md` (`## 1.0.0.N — dd/mm/aaaa` e os itens), escrita para quem

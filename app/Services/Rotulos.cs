@@ -46,6 +46,17 @@ public static class Rotulos
         return numeros.Split('.').Length == 4 ? texto : "";
     }
 
+    /// <summary>
+    /// O canto da barra de status. Com versão carimbada, só ela: no executável baixado da
+    /// Release a data do arquivo é a do download e não diz nada, e o "build" ao lado fazia
+    /// parecer um build de desenvolvimento. Build local não tem versão; aí a data do
+    /// executável é o que mostra se o aberto é mesmo o recém-publicado.
+    /// </summary>
+    public static string TextoDaVersao(string versao, DateTime? arquivo) =>
+        versao.Length > 0 ? "versão " + versao
+        : arquivo is { } quando ? $"build {quando:dd/MM HH:mm}"
+        : "";
+
     /// <summary>"há 3 min", "há 2 h", "há 5 d" — data absoluta só quando passa de uma semana.</summary>
     public static string Quando(DateTime? utc, DateTime? agora = null)
     {

@@ -1038,28 +1038,21 @@ public sealed partial class MainViewModel : ObservableObject
     public string RepoCountText => $"{_ws.Repos.Count} repositório(s)";
 
     /// <summary>
-    /// Data do executável em uso. Serve para saber, olhando a tela, se o que está
-    /// rodando é mesmo a versão recém-publicada.
+    /// Versão em uso, ou a data do executável num build local. Serve para saber, olhando a
+    /// tela, se o que está rodando é mesmo a versão recém-publicada.
     /// </summary>
     public static string VersaoTexto
     {
         get
         {
+            var versao = VersaoEmUso;
+            if (versao.Length > 0) return Rotulos.TextoDaVersao(versao, null);
+
             try
             {
                 var exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-                if (string.IsNullOrEmpty(exe)) return "";
-
-                var quando = System.IO.File.GetLastWriteTime(exe);
-
-                // A data é a do arquivo — serve para conferir que o build recém-publicado
-                // é o que está aberto. Num .exe baixado da Release ela é a do download,
-                // por isso a versão carimbada pelo workflow vem na frente quando existe.
-                var versao = VersaoEmUso;
-
-                return versao.Length > 0
-                    ? $"versão {versao} · build {quando:dd/MM HH:mm}"
-                    : $"build {quando:dd/MM HH:mm}";
+                return Rotulos.TextoDaVersao("",
+                    string.IsNullOrEmpty(exe) ? null : System.IO.File.GetLastWriteTime(exe));
             }
             catch (Exception)
             {

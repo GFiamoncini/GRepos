@@ -156,6 +156,47 @@ public class UiSmokeTests
         janela.Close();
     }
 
+    /// <summary>
+    /// Pasta digitada (sem o Procurar) que não é repositório: Adicionar não some calado,
+    /// explica no próprio diálogo, não oferece o "confiar" e não põe nada no workspace.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Adicionar_pasta_que_nao_e_repositorio_explica_no_dialogo()
+    {
+        var pasta = System.IO.Directory.CreateTempSubdirectory("grepos-naorepo-").FullName;
+        try
+        {
+            var main = new MainViewModel(new FakeDialogs());
+            var antes = main.Repos.Count;
+            var janela = new AddRepoWindow(main, new FakeDialogs());
+            janela.Show();
+
+            var campo = janela.GetVisualDescendants().OfType<TextBox>()
+                .First(t => t.Watermark?.ToString() == GRepos.Services.Plataforma.ExemploDePasta);
+            campo.Text = pasta;
+            var adicionar = janela.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Adicionar");
+            adicionar.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+            var aviso = janela.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "situacao");
+            for (var i = 0; i < 200 && !aviso.IsVisible; i++)
+            {
+                await Task.Delay(25);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            }
+
+            Assert.True(aviso.IsVisible);
+            Assert.Equal("Esta pasta não é um repositório git.", aviso.Text);
+            Assert.False(janela.GetVisualDescendants().OfType<Button>()
+                .First(b => b.Content as string == "Confiar neste repositório").IsVisible);
+            Assert.Equal(antes, main.Repos.Count);
+            janela.Close();
+        }
+        finally
+        {
+            System.IO.Directory.Delete(pasta, true);
+        }
+    }
+
     [AvaloniaFact]
     public void ChangesView_monta_com_arquivos_e_diff()
     {

@@ -159,4 +159,53 @@ public class AvisosTests
         Assert.Equal("Não foi possível concluir a operação", main.StatusTitulo);
         Assert.Contains("Sem conexão com o servidor", main.StatusMessage);
     }
+
+    /// <summary>Saída do git 2.56 numa pasta do disco NTFS, que no Linux aparece como do root.</summary>
+    private const string DonoDuvidosoLinux =
+        "fatal: detected dubious ownership in repository at '/mnt/3C0CEC910CEC478A/Projetos/LNotas'\n" +
+        "To add an exception for this directory, call:\n" +
+        "\n" +
+        "\tgit config --global --add safe.directory /mnt/3C0CEC910CEC478A/Projetos/LNotas";
+
+    [Fact]
+    public void Pasta_de_outro_dono_e_reconhecida_e_so_ela()
+    {
+        Assert.True(MensagensGit.DonoDuvidoso(DonoDuvidosoLinux));
+        Assert.True(MensagensGit.DonoDuvidoso("fatal: detected dubious ownership in repository at 'D:/Projetos/Private/BM2Maga'"));
+        Assert.False(MensagensGit.DonoDuvidoso("fatal: not a git repository (or any of the parent directories): .git"));
+    }
+
+    [Theory]
+    [InlineData(DonoDuvidosoLinux, "/mnt/3C0CEC910CEC478A/Projetos/LNotas")]
+    // Windows, disco local
+    [InlineData("fatal: detected dubious ownership in repository at 'D:/Projetos/Private/BM2Maga'\n" +
+                "'D:/Projetos/Private/BM2Maga' is owned by:\n\tBUILTIN/Administradores (S-1-5-32-544)\n" +
+                "but the current user is:\n\tMAQUINA/gf (S-1-5-21-1)\n" +
+                "To add an exception for this directory, call:\n\n" +
+                "\tgit config --global --add safe.directory D:/Projetos/Private/BM2Maga\r\n",
+                "D:/Projetos/Private/BM2Maga")]
+    // compartilhamento de rede: o git exige o %(prefix)/ que só a sugestão dele traz
+    [InlineData("fatal: detected dubious ownership in repository at '//servidor/projetos/bmOS'\n" +
+                "To add an exception for this directory, call:\n\n" +
+                "\tgit config --global --add safe.directory '%(prefix)///servidor/projetos/bmOS'",
+                "%(prefix)///servidor/projetos/bmOS")]
+    // caminho com espaço vem entre aspas simples
+    [InlineData("fatal: detected dubious ownership in repository at '/mnt/dados/Meus Projetos/x'\n" +
+                "To add an exception for this directory, call:\n\n" +
+                "\tgit config --global --add safe.directory '/mnt/dados/Meus Projetos/x'",
+                "/mnt/dados/Meus Projetos/x")]
+    // git antigo, sem a sugestão: fica o caminho da primeira linha
+    [InlineData("fatal: unsafe repository ('/srv/repo' is owned by someone else)\n" +
+                "fatal: detected dubious ownership in repository at '/srv/repo'",
+                "/srv/repo")]
+    public void Pasta_para_confiar_sai_da_sugestao_do_git(string mensagem, string esperado)
+    {
+        Assert.Equal(esperado, MensagensGit.PastaParaConfiar(mensagem));
+    }
+
+    [Fact]
+    public void Sem_caminho_na_mensagem_nao_inventa_pasta()
+    {
+        Assert.Null(MensagensGit.PastaParaConfiar("fatal: not a git repository"));
+    }
 }

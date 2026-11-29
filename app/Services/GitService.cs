@@ -1095,11 +1095,16 @@ public static class GitService
 
     /// <summary>
     /// Marca o repositório como confiável (safe.directory). O git bloqueia pastas de
-    /// outro dono do Windows — comum em cópias de backup e discos que vieram de outra máquina.
+    /// outro dono — no Windows, cópias de backup e discos que vieram de outra máquina; no
+    /// Linux, todo disco NTFS montado, que aparece como do root.
     /// </summary>
+    /// <param name="repo">A pasta, ou o valor que o git sugeriu (<see cref="MensagensGit.PastaParaConfiar"/>).</param>
     public static Task<string> TrustRepositoryAsync(string repo)
     {
-        var caminho = Path.GetFullPath(repo).Replace('\\', '/').TrimEnd('/');
+        // "%(prefix)///servidor/pasta" é como o git quer um compartilhamento de rede: vai como veio
+        var caminho = repo.StartsWith("%(prefix)", StringComparison.Ordinal)
+            ? repo
+            : Path.GetFullPath(repo).Replace('\\', '/').TrimEnd('/');
         // roda fora do repositório: é justamente o acesso a ele que está bloqueado
         return RunAsync(Path.GetTempPath(), new[] { "config", "--global", "--add", "safe.directory", caminho });
     }

@@ -104,6 +104,36 @@ public static class MensagensGit
         return linha; // frase que não conhecemos: melhor a original do que nenhuma
     }
 
+    /// <summary>
+    /// O git recusou a pasta por ser de outro dono ("dubious ownership"). No Linux é o caso
+    /// de todo disco NTFS montado, que aparece inteiro como do root; no Windows, de backups
+    /// e discos vindos de outra máquina.
+    /// </summary>
+    public static bool DonoDuvidoso(string mensagem) =>
+        mensagem.Contains("dubious ownership", StringComparison.OrdinalIgnoreCase) ||
+        mensagem.Contains("safe.directory", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// O valor que o próprio git sugere para o safe.directory: o topo do repositório (não a
+    /// subpasta escolhida) e, num compartilhamento de rede do Windows, com o "%(prefix)/" que
+    /// ele exige. Null quando a mensagem não traz nem a sugestão nem o caminho.
+    /// </summary>
+    public static string? PastaParaConfiar(string mensagem)
+    {
+        var m = Regex.Match(mensagem, @"--add safe\.directory[ \t]+(.+?)[ \t\r]*$", RegexOptions.Multiline);
+        if (m.Success)
+        {
+            var valor = m.Groups[1].Value;
+            // o git põe entre aspas simples o caminho com espaço ou símbolo
+            if (valor.Length >= 2 && valor[0] == '\'' && valor[^1] == '\'')
+                valor = valor[1..^1].Replace(@"'\''", "'").Replace(@"'\!'", "!");
+            return valor;
+        }
+
+        m = Regex.Match(mensagem, @"repository at '(.+?)'[ \t\r]*$", RegexOptions.Multiline);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
     /// <summary>A mensagem veio crua do git (em inglês), e não de um texto que o app escreveu.</summary>
     public static bool PareceDoGit(string mensagem) =>
         new[] { "fatal:", "error:", "hint:", "rejected", "CONFLICT" }

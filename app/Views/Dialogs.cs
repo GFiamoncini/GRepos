@@ -428,21 +428,6 @@ public sealed class AddRepoWindow : DialogWindow
         group.SelectedIndex = 0;
 
         var browse = Btn("Procurar");
-        browse.Click += async (_, _) =>
-        {
-            var chosen = await dialogs.PickFolderAsync("Selecione o repositório");
-            if (chosen is null) return;
-            path.Text = chosen;
-            try
-            {
-                name.Text = await GitService.InspectPathAsync(chosen);
-            }
-            catch (Exception ex)
-            {
-                main.Notify(ex.Message, true);
-                name.Text = "";
-            }
-        };
 
         // ---------------------------------------------------------------- clonar
 
@@ -496,11 +481,19 @@ public sealed class AddRepoWindow : DialogWindow
 
         var situacao = new TextBlock
         {
+            Name = "situacao",
             FontSize = 11.5,
             Margin = new Thickness(0, 4, 0, 0),
             TextWrapping = TextWrapping.Wrap,
             IsVisible = false,
         };
+
+        // pasta de outro dono (todo disco NTFS no Linux): o git a recusa até ser marcada
+        var confiar = Btn("Confiar neste repositório");
+        confiar.HorizontalAlignment = HorizontalAlignment.Left;
+        confiar.Margin = new Thickness(0, 8, 0, 0);
+        confiar.IsVisible = false;
+        var pastaParaConfiar = "";
 
         // ----------------------------------------------------------------- layout
 
@@ -545,6 +538,7 @@ public sealed class AddRepoWindow : DialogWindow
             camposClone.IsVisible = c;
             add.Content = c ? "Clonar" : "Adicionar";
             situacao.IsVisible = false;
+            confiar.IsVisible = false;
         }
         existente.IsCheckedChanged += (_, _) => TrocarModo();
         clone.IsCheckedChanged += (_, _) => TrocarModo();
@@ -564,12 +558,70 @@ public sealed class AddRepoWindow : DialogWindow
             else situacao.ClearValue(TextBlock.ForegroundProperty);
         }
 
+        // Confere a pasta com o git e sugere o nome. O erro fica aqui no diálogo, ao lado do
+        // campo: um aviso na janela de trás passava despercebido.
+        async Task<bool> Inspecionar()
+        {
+            var pasta = (path.Text ?? "").Trim();
+            situacao.IsVisible = confiar.IsVisible = false;
+            if (pasta.Length == 0) return false;
+            try
+            {
+                name.Text = await GitService.InspectPathAsync(pasta);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                name.Text = "";
+                if (!MensagensGit.DonoDuvidoso(ex.Message))
+                {
+                    Mostrar(ex.Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)
+                        ? "Esta pasta não é um repositório git." : ex.Message, true);
+                    return false;
+                }
+                pastaParaConfiar = MensagensGit.PastaParaConfiar(ex.Message) ?? pasta;
+                Mostrar($"Esta pasta pertence a {Plataforma.OutroUsuario}, e o git bloqueia o acesso " +
+                        "por segurança. Se ela é sua, marque-a como confiável.", true);
+                confiar.IsVisible = true;
+                return false;
+            }
+        }
+
+        browse.Click += async (_, _) =>
+        {
+            var chosen = await dialogs.PickFolderAsync("Selecione o repositório");
+            if (chosen is null) return;
+            path.Text = chosen;
+            await Inspecionar();
+        };
+
+        confiar.Click += async (_, _) =>
+        {
+            confiar.IsEnabled = false;
+            try
+            {
+                await GitService.TrustRepositoryAsync(pastaParaConfiar);
+            }
+            catch (Exception ex)
+            {
+                Mostrar(ex.Message, true);
+                return;
+            }
+            finally
+            {
+                confiar.IsEnabled = true;
+            }
+            await Inspecionar();
+        };
+
         cancel.Click += (_, _) => Close();
         add.Click += async (_, _) =>
         {
             if (clone.IsChecked != true)
             {
-                if (string.IsNullOrWhiteSpace(path.Text) || string.IsNullOrWhiteSpace(name.Text)) return;
+                if (string.IsNullOrWhiteSpace(path.Text)) return;
+                // pasta digitada ou colada: sem o Procurar, o nome ainda não foi sugerido
+                if (string.IsNullOrWhiteSpace(name.Text) && !await Inspecionar()) return;
                 main.AddRepository(path.Text!.Trim(), name.Text!.Trim(), GrupoEscolhido());
                 Close();
                 return;
@@ -613,6 +665,7 @@ public sealed class AddRepoWindow : DialogWindow
                 Field("Grupo", group),
                 Field("…ou criar um grupo novo", newGroup),
                 situacao,
+                confiar,
             },
             new[] { cancel, add });
     }

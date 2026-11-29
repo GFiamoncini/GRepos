@@ -78,6 +78,7 @@ public sealed partial class BranchesViewModel : ObservableObject
     private readonly Repo _repo;
     private readonly MainViewModel _main;
     private Branch[] _todas = Array.Empty<Branch>();
+    private string? _pastaParaConfiar; // a que o git sugeriu no erro: é o topo do repositório
 
     public BranchesViewModel(Repo repo, MainViewModel main)
     {
@@ -169,9 +170,9 @@ public sealed partial class BranchesViewModel : ObservableObject
         TemErro = true;
 
         // o git recusa repositórios de outro dono; a saída dele é longa e técnica
-        if (mensagem.Contains("dubious ownership", StringComparison.OrdinalIgnoreCase) ||
-            mensagem.Contains("safe.directory", StringComparison.OrdinalIgnoreCase))
+        if (MensagensGit.DonoDuvidoso(mensagem))
         {
+            _pastaParaConfiar = MensagensGit.PastaParaConfiar(mensagem) ?? _repo.Path;
             PodeConfiar = true;
             Erro = $"Este repositório pertence a {Plataforma.OutroUsuario}, e o git bloqueia o acesso " +
                    "por segurança. Se a pasta é sua, marque-a como confiável.";
@@ -435,5 +436,5 @@ public sealed partial class BranchesViewModel : ObservableObject
             : OpcaoAsync(AcaoDeArraste.PullRequest, new RefDeBranch(BranchAtual, false), Ref(item));
 
     [RelayCommand]
-    private Task Confiar() => ExecutarAsync(() => GitService.TrustRepositoryAsync(_repo.Path));
+    private Task Confiar() => ExecutarAsync(() => GitService.TrustRepositoryAsync(_pastaParaConfiar ?? _repo.Path));
 }

@@ -21,6 +21,14 @@ public sealed partial class TerminalSessao : ObservableObject, IDisposable
     private int _colunas = 100;
     private int _linhas = 24;
 
+    // guardado na criação: a thread de leitura só publica aqui. Pedindo Dispatcher.UIThread de
+    // lá, nos testes ela poderia criar o dispatcher do processo no lugar errado
+    private readonly Dispatcher _ui = Dispatcher.UIThread;
+
+    // o que a tela interpreta de uma vez: uns 30 ms. Entre uma vez e outra a janela desenha
+    // e atende o teclado
+    private const int SaidaPorVez = 64 * 1024;
+
     public string RepoId { get; }
     public string Nome { get; }
     public string Pasta { get; }
@@ -77,21 +85,33 @@ public sealed partial class TerminalSessao : ObservableObject, IDisposable
                     : "bash.exe não encontrado em " + configurado.Trim() + ". Confira o caminho em Preferências.");
 
         _pty?.Dispose();
-        var pty = PseudoTerminal.Iniciar(bash, GitBash.ArgumentosDoShell, Pasta, _colunas, _linhas, Ambiente());
+        Ligar(PseudoTerminal.Iniciar(bash, GitBash.ArgumentosDoShell, Pasta, _colunas, _linhas, Ambiente()));
+    }
+
+    /// <summary>Passa a mostrar este processo. Separado do <see cref="Iniciar"/> para os testes darem um de mentira.</summary>
+    internal void Ligar(IPseudoTerminal pty)
+    {
         _pty = pty;
         Encerrada = false;
+        var fila = new FilaDeSaida();
 
-        pty.Encerrou += () => Dispatcher.UIThread.Post(() =>
+        pty.Encerrou += () => _ui.Post(() =>
         {
             if (_pty != pty) return; // já foi trocado por um novo
+            Escoar(pty, fila, int.MaxValue); // o que ele escreveu antes de sair vem antes do aviso
             Encerrada = true;
             Modelo.Feed("\r\n\x1b[2m[processo encerrado — Enter abre outro]\x1b[0m\r\n");
         });
 
-        Task.Run(() => LerSaida(pty));
+        Task.Run(() => LerSaida(pty, fila));
     }
 
-    private void LerSaida(IPseudoTerminal pty)
+    /// <summary>
+    /// Junta o que o processo escreve, e a tela escoa na prioridade de fundo. Antes ia um
+    /// pedaço por vez para a fila na prioridade normal, acima do desenho e do teclado: num
+    /// despejo grande (o Claude retomando uma conversa) a janela parava até o fim.
+    /// </summary>
+    private void LerSaida(IPseudoTerminal pty, FilaDeSaida fila)
     {
         var buffer = new byte[16 * 1024];
         try
@@ -101,9 +121,8 @@ public sealed partial class TerminalSessao : ObservableObject, IDisposable
                 var lidos = pty.Saida.Read(buffer, 0, buffer.Length);
                 if (lidos <= 0) break;
 
-                var copia = new byte[lidos];
-                Buffer.BlockCopy(buffer, 0, copia, 0, lidos);
-                Dispatcher.UIThread.Post(() => Modelo.Feed(copia, copia.Length));
+                if (fila.Juntar(buffer, lidos))
+                    _ui.Post(() => Escoar(pty, fila, SaidaPorVez), DispatcherPriority.Background);
             }
         }
         catch (IOException)
@@ -113,6 +132,15 @@ public sealed partial class TerminalSessao : ObservableObject, IDisposable
         catch (ObjectDisposedException)
         {
         }
+    }
+
+    private void Escoar(IPseudoTerminal pty, FilaDeSaida fila, int maximo)
+    {
+        if (_pty != pty) return; // resto de um shell já trocado
+
+        var (dados, falta) = fila.Tirar(maximo);
+        if (falta) _ui.Post(() => Escoar(pty, fila, SaidaPorVez), DispatcherPriority.Background);
+        if (dados.Length > 0) Modelo.Feed(dados, dados.Length);
     }
 
     internal static Dictionary<string, string?> Ambiente()

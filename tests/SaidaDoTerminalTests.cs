@@ -1,7 +1,13 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using AvaloniaTerminal;
+using GRepos.Services;
+using GRepos.ViewModels;
 using Xunit;
 
 namespace GRepos.Tests;
@@ -61,5 +67,66 @@ public class SaidaDoTerminalTests
         var tela = Enumerable.Range(0, 5)
             .Select(i => modelo.Terminal.Buffer.Lines[modelo.Terminal.Buffer.YBase + i]!.TranslateToString(true));
         Assert.Equal(new[] { "linha 16", "linha 17", "linha 18", "linha 19", "linha 20" }, tela);
+    }
+
+    /// <summary>
+    /// A saída espera atrás do teclado e do desenho, sem perder nada, e o aviso de processo
+    /// encerrado vem depois de tudo o que ele escreveu.
+    /// </summary>
+    [AvaloniaFact]
+    public void DespejoGrandeNaoPassaNaFrenteDoTecladoEChegaInteiroAntesDoAviso()
+    {
+        // umas três vezes o que a tela interpreta de uma vez
+        var texto = string.Concat(Enumerable.Range(1, 3000).Select(i => $"linha {i:0000} com acentuação ● e algum recheio\r\n"));
+        var saida = new SaidaFalsa(Encoding.UTF8.GetBytes(texto));
+        var pty = new PtyFalso(saida);
+        using var sessao = new TerminalSessao("r1", "Financeiro", Directory.GetCurrentDirectory(), () => "");
+
+        sessao.Ligar(pty);
+        // sem await: esperando assim, a fila da tela não anda sozinha
+        Assert.True(saida.Fim.Wait(TimeSpan.FromSeconds(5)));
+
+        // tudo o que é da prioridade do teclado para cima roda, e a saída ainda não
+        Dispatcher.UIThread.RunJobs(DispatcherPriority.Input);
+        Assert.Equal("", Linhas(sessao).Trim());
+
+        pty.Encerrar();
+        Dispatcher.UIThread.RunJobs();
+
+        var linhas = Linhas(sessao).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(Enumerable.Range(1, 3000).Select(i => $"linha {i:0000} com acentuação ● e algum recheio"),
+            linhas.Where(l => l.StartsWith("linha ")));
+        Assert.Equal("[processo encerrado — Enter abre outro]", linhas[^1]);
+        Assert.True(sessao.Encerrada);
+    }
+
+    private static string Linhas(TerminalSessao sessao)
+    {
+        var buffer = sessao.Modelo.Terminal.Buffer;
+        return string.Join('\n', Enumerable.Range(0, buffer.YBase + sessao.Modelo.Terminal.Rows)
+            .Select(i => buffer.Lines[i]!.TranslateToString(true)));
+    }
+
+    private sealed class SaidaFalsa(byte[] dados) : MemoryStream(dados)
+    {
+        /// <summary>A leitura chegou ao fim: tudo antes já foi entregue.</summary>
+        public ManualResetEventSlim Fim { get; } = new();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var lidos = base.Read(buffer, offset, count);
+            if (lidos == 0) Fim.Set();
+            return lidos;
+        }
+    }
+
+    private sealed class PtyFalso(Stream saida) : IPseudoTerminal
+    {
+        public Stream Saida => saida;
+        public event Action? Encerrou;
+        public void Encerrar() => Encerrou?.Invoke();
+        public void Escrever(byte[] dados) { }
+        public void Redimensionar(int colunas, int linhas) { }
+        public void Dispose() { }
     }
 }

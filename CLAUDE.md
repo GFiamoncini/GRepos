@@ -80,6 +80,9 @@ O código é um só; o que é de cada sistema fica atrás de `OperatingSystem.Is
   deixavam o texto sublinhado (`ESC[>4;2m`) e desenhado por cima do alto da tela (`ESC[?u`).
   O `FiltroDeSequencias` do vendor as tira; no Windows o ConPTY já as consome. É cópia do
   GTerm: corrigiu num, corrija no outro.
+- **Saída do terminal**: passa pela `FilaDeSaida`: a leitura junta, e a tela escoa na
+  prioridade de fundo, 64 KB por vez. Não mande cada leitura direto para a tela: num despejo
+  grande a janela para até o fim.
 - **Terminal e shell**: `GitBash` continua sendo a porta de entrada; no Linux ele delega
   ao `TerminalLinux` (o configurado em `GitBashPath` é o emulador da janela separada; o
   shell embutido é sempre o `$SHELL`).

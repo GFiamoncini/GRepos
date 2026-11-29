@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text;
 using Avalonia.Headless.XUnit;
 using AvaloniaTerminal;
 using Xunit;
@@ -8,6 +9,41 @@ namespace GRepos.Tests;
 /// <summary>O caminho da saída do processo até a tela do terminal embutido.</summary>
 public class SaidaDoTerminalTests
 {
+    /// <summary>
+    /// A leitura para onde o pseudoconsole quiser, e cada pedaço vai sozinho para o terminal:
+    /// em qualquer corte, o caractere pela metade espera o resto, e nada vira "�".
+    /// </summary>
+    [Fact]
+    public void CaractereCortadoEntreDuasLeiturasChegaInteiro()
+    {
+        const string texto = "ação ● ⎿ fim 😀";
+        var bytes = Encoding.UTF8.GetBytes(texto);
+        var inteiro = new Terminal(new TerminalOptions { Cols = 40, Rows = 5 });
+        inteiro.Feed(bytes);
+        var esperado = inteiro.Buffer.Lines[0]!.TranslateToString(true);
+        Assert.DoesNotContain('�', esperado);
+
+        for (var corte = 1; corte < bytes.Length; corte++)
+        {
+            var terminal = new Terminal(new TerminalOptions { Cols = 40, Rows = 5 });
+            terminal.Feed(bytes[..corte]);
+            terminal.Feed(bytes[corte..]);
+
+            Assert.Equal(esperado, terminal.Buffer.Lines[0]!.TranslateToString(true));
+        }
+
+        // um byte por leitura, e o comprimento menor que o vetor, como o buffer da leitura
+        var aosPoucos = new Terminal(new TerminalOptions { Cols = 40, Rows = 5 });
+        var buffer = new byte[16];
+        foreach (var b in bytes)
+        {
+            buffer[0] = b;
+            aosPoucos.Feed(buffer, 1);
+        }
+
+        Assert.Equal(esperado, aosPoucos.Buffer.Lines[0]!.TranslateToString(true));
+    }
+
     /// <summary>
     /// O ESC[3J apaga o histórico e deixa a tela, como no Windows Terminal. O Claude manda ao
     /// redesenhar a conversa; a 1.0.12 do XTerm.NET apagava a tela e guardava o histórico.

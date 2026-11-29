@@ -69,7 +69,6 @@ public class SequenciasPrivadasTests
         // e em dois pedaços, cortando em cada ponto
         for (var corte = 1; corte < bytes.Length; corte++)
         {
-            if ((bytes[corte] & 0xC0) == 0x80) continue; // o meio de um caractere fica de fora
             terminal = Novo();
             terminal.Feed(bytes[..corte]);
             terminal.Feed(bytes[corte..]);

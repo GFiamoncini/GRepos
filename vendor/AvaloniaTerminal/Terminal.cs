@@ -10,6 +10,9 @@ public sealed class Terminal
     private readonly EngineTerminal _terminal;
     private readonly TerminalOptions _options;
     private readonly FiltroDeSequencias _filtro = new(); // GRepos: ver a classe
+    // GRepos: guarda o caractere cortado entre duas leituras; decodificando cada uma por si,
+    // as duas metades viravam "�"
+    private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
 
     public Terminal(TerminalOptions? options = null)
     {
@@ -72,7 +75,8 @@ public sealed class Terminal
             return;
         }
 
-        Feed(Encoding.UTF8.GetString(data, 0, actualLength));
+        var letras = new char[_utf8.GetCharCount(data, 0, actualLength)];
+        Feed(new string(letras, 0, _utf8.GetChars(data, 0, actualLength, letras, 0)));
     }
 
     public void Resize(int cols, int rows)

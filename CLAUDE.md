@@ -76,6 +76,10 @@ O código é um só; o que é de cada sistema fica atrás de `OperatingSystem.Is
   `sh` de uma linha liga a ponta escrava e chama `setsid -c`. A escrava é aberta **uma vez
   só** nesse `sh` — abrir e fechar no meio faz o kernel avisar a ponta mestre de que o
   terminal acabou (EIO), e a leitura termina antes de o shell nascer. Já aconteceu.
+- **Sequências CSI privadas**: o XTerm.NET 1.0.16 ignora o prefixo delas, e as do Claude Code
+  deixavam o texto sublinhado (`ESC[>4;2m`) e desenhado por cima do alto da tela (`ESC[?u`).
+  O `FiltroDeSequencias` do vendor as tira; no Windows o ConPTY já as consome. É cópia do
+  GTerm: corrigiu num, corrija no outro.
 - **Terminal e shell**: `GitBash` continua sendo a porta de entrada; no Linux ele delega
   ao `TerminalLinux` (o configurado em `GitBashPath` é o emulador da janela separada; o
   shell embutido é sempre o `$SHELL`).

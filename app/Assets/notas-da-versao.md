@@ -1,3 +1,6 @@
+## 1.0.0.41 — 29/11/2026
+- A barra de status mostra só a versão em uso, como "versão 1.0.0.41". A data ao lado, que parecia indicar um build de desenvolvimento, fica apenas no build compilado na própria máquina.
+
 ## 1.0.0.40 — 29/11/2026
 - **GRepos no Linux**: o aplicativo agora roda também no Linux, com as mesmas telas e funções. A release traz dois arquivos a mais, `GRepos-<versão>-linux-x64` e `GRepos-<versão>-linux-x64-standalone`.
 - No Linux, o terminal embutido abre o seu shell; **Em janela** abre o emulador de terminal instalado, que dá para fixar em Preferências → Terminal.

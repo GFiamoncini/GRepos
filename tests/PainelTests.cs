@@ -1,4 +1,5 @@
 using System;
+using Avalonia.Headless.XUnit;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -33,7 +34,10 @@ public class PainelTests
     /// e o "Atualizar" clicado no meio dela voltava na hora, sem nada novo — só o segundo
     /// clique mostrava a alteração.
     /// </summary>
-    [Fact]
+    // Na thread da tela, como no app. Com [Fact], o status que o AddRepository manda buscar
+    // voltava numa thread do pool e disputava os dicionários do MainViewModel com o
+    // RebuildTree do próximo AddRepository: falhava de vez em quando na esteira.
+    [AvaloniaFact]
     public async Task Varredura_atualiza_o_painel_e_quem_chega_no_meio_espera_a_mesma()
     {
         var home = Path.Combine(Path.GetTempPath(), "grepos-painel-" + Path.GetRandomFileName());
@@ -79,7 +83,7 @@ public class PainelTests
     /// saem da árvore. O "Abrir" do cartão procurava um nó que não existia mais e não
     /// fazia nada — precisa reabrir o grupo antes de selecionar.
     /// </summary>
-    [Fact]
+    [AvaloniaFact]
     public async Task Abrir_funciona_com_o_grupo_recolhido()
     {
         var home = Path.Combine(Path.GetTempPath(), "grepos-painel-" + Path.GetRandomFileName());
@@ -267,7 +271,7 @@ public class PainelTests
     /// Seção do painel geral e grupo da árvore são o mesmo grupo: recolher de um lado
     /// recolhe do outro, e o estado fica gravado no workspace.
     /// </summary>
-    [Fact]
+    [AvaloniaFact]
     public async Task Secao_do_painel_recolhe_junto_com_a_arvore()
     {
         var home = Path.Combine(Path.GetTempPath(), "grepos-secao-" + Path.GetRandomFileName());

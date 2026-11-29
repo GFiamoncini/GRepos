@@ -19,14 +19,9 @@ public class FonteDoTerminalTests
         new FormattedText(texto, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, fonte, tamanho, Brushes.White)
             .WidthIncludingTrailingWhitespace;
 
-    [AvaloniaFact]
-    public void FonteDoPainelEhMonoespacadaNesteSistema()
-    {
-        var fonte = new Typeface(TerminalPanel.Fonte);
-
-        Assert.Equal(Largura(fonte, 13, "iiiiiiiiii"), Largura(fonte, 13, "MMMMMMMMMM"), 2);
-    }
-
+    // Vale o que o TerminalControl usa, não a lista de fontes do painel: numa máquina sem
+    // nenhuma delas (a esteira, por exemplo) o Avalonia resolve a lista numa proporcional,
+    // e é o TerminalControl que troca pela monoespaçada do sistema.
     [AvaloniaFact]
     public void FonteProporcionalOuAusenteCaiNumaMonoespacada()
     {

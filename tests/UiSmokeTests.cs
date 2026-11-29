@@ -60,9 +60,11 @@ public class UiSmokeTests
         var janela = new SettingsWindow(main);
         janela.Show();
 
-        // o campo mostra o que o botão Terminal vai abrir, ou o aviso de que não achou
+        // o campo mostra o que o botão Terminal vai abrir, ou o aviso de que não achou (no
+        // Linux, o emulador de terminal: a esteira não tem nenhum instalado)
         var textos = janela.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
-        Assert.Contains(textos, t => t.StartsWith("Abre: ") || t.Contains("Git Bash não encontrado"));
+        Assert.Contains(textos, t => t.StartsWith("Abre: ") || t.Contains("Git Bash não encontrado") ||
+                                     t.StartsWith("Nenhum emulador de terminal encontrado"));
         janela.Close();
     }
 

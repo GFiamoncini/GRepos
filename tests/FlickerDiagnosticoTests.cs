@@ -1,4 +1,5 @@
 using System;
+using Avalonia.Headless.XUnit;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
@@ -119,7 +120,7 @@ public class FlickerDiagnosticoTests
     /// Scanning, o botão "Atualizar todos" acinzenta e volta por conta própria — e de
     /// fora parece que alguém clicou nele.
     /// </summary>
-    [Fact]
+    [AvaloniaFact]
     public async Task Varredura_automatica_nao_pisca_o_botao_de_atualizar()
     {
         var home = Path.Combine(Path.GetTempPath(), "grepos-auto-" + Path.GetRandomFileName());

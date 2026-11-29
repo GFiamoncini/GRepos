@@ -43,8 +43,9 @@ public class CredentialEnvTests
             Environment.SetEnvironmentVariable("GCM_INTERACTIVE", "never");
 
             // o git filho precisa enxergar as variáveis limpas
-            var saida = await GitService.RunAsync(dir, new[] { "var", "GIT_EDITOR" });
-            Assert.False(string.IsNullOrWhiteSpace(saida));
+            var saida = await AmbienteDoGit(dir);
+            Assert.DoesNotContain("GIT_TERMINAL_PROMPT=", saida);
+            Assert.DoesNotContain("GCM_INTERACTIVE=", saida);
 
             var prompt = await GitService.RunAsync(dir, new[] { "config", "--get", "credential.interactive" })
                 .ContinueWith(t => t.IsFaulted ? "" : t.Result);
@@ -64,12 +65,21 @@ public class CredentialEnvTests
         // a consulta de token precisa falhar em silêncio, nunca abrir janela
         var saida = await GitService.RunWithEnvAsync(
             Path.GetTempPath(),
-            new[] { "var", "GIT_EDITOR" },
+            ComandoQueMostraOAmbiente,
             null,
             ("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never"));
 
-        Assert.False(string.IsNullOrWhiteSpace(saida));
+        Assert.Contains("GIT_TERMINAL_PROMPT=0", saida);
+        Assert.Contains("GCM_INTERACTIVE=never", saida);
     }
+
+    /// <summary>
+    /// Um alias de shell que imprime o ambiente do git filho. Era "git var GIT_EDITOR", que
+    /// não mostra variável nenhuma e falha sem editor configurado e sem TERM, como na esteira.
+    /// </summary>
+    private static readonly string[] ComandoQueMostraOAmbiente = { "-c", "alias.ambiente=!env", "ambiente" };
+
+    private static Task<string> AmbienteDoGit(string dir) => GitService.RunAsync(dir, ComandoQueMostraOAmbiente);
 
     [Fact]
     public void Usuario_configurado_entra_como_parametro_do_credential_manager()

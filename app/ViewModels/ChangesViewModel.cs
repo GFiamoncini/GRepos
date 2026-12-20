@@ -54,6 +54,8 @@ public sealed partial class ChangesViewModel : ObservableObject
         _repo = repo;
         _main = main;
         Diff = new DiffViewModel { Split = split, Externo = AbrirNoDiffExternoAsync, Recarregar = RecarregarDiffAsync };
+        Staged.CollectionChanged += (_, _) => AvisarBotoes();
+        Unstaged.CollectionChanged += (_, _) => AvisarBotoes();
     }
 
     public DiffViewModel Diff { get; }
@@ -69,7 +71,78 @@ public sealed partial class ChangesViewModel : ObservableObject
     public bool CanCommit => !Busy && !string.IsNullOrWhiteSpace(CommitMessage) && (Staged.Count > 0 || Amend);
     public string CommitCaption => Staged.Count > 0 ? $"Commit ({Staged.Count})" : "Commit";
 
-    partial void OnCommitMessageChanged(string value) => OnPropertyChanged(nameof(CanCommit));
+    partial void OnCommitMessageChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanCommit));
+        // apagar a mensagem do GConv é dispensá-la: ela não volta na próxima recarga
+        if (_sugestao is not null && string.IsNullOrWhiteSpace(value))
+        {
+            lock (Dispensadas) Dispensadas.Add(_sugestao.Chave);
+            DefinirSugestao(null);
+        }
+    }
+
+    // ── a mensagem que o GConv deixou para este repositório (a conversão DBISAM → MySQL) ──
+
+    /// <summary>A mensagem do GConv que está no campo, enquanto está.</summary>
+    private MensagemDoGConv.Sugestao? _sugestao;
+
+    /// <summary>As mensagens do GConv apagadas do campo enquanto o app está aberto (valem para todos os repositórios).</summary>
+    private static readonly HashSet<string> Dispensadas = new();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DicaSugestao))]
+    private string _sugestaoTexto = "";
+    public bool TemSugestao => _sugestao is not null;
+
+    /// <summary>A linha inteira (no painel estreito ela sai cortada) e o que fazer com a mensagem.</summary>
+    public string DicaSugestao => SugestaoTexto + ". O GConv deixou esta mensagem para as alterações da conversão: " +
+                                  "revise o diff antes de commitar. Apagar o texto tira a mensagem, e ela não volta.";
+
+    private void DefinirSugestao(MensagemDoGConv.Sugestao? s)
+    {
+        _sugestao = s;
+        SugestaoTexto = s is null ? "" : "Mensagem do GConv: " + (s.Descricao.Length > 0 ? s.Descricao : "conversão DBISAM → MySQL");
+        OnPropertyChanged(nameof(TemSugestao));
+    }
+
+    /// <summary>
+    /// Com o campo vazio e alteração pendente, põe a mensagem que o GConv gravou para este HEAD e esta branch. Nunca pisa
+    /// no que foi digitado nem no "Emendar último". Se o HEAD andou (commit por fora) e a mensagem continua intacta no
+    /// campo, ela sai: descrevia as alterações de antes.
+    /// </summary>
+    private async Task SugerirDoGConvAsync(RepoStatus status)
+    {
+        if (_sugestao is not null)
+        {
+            // editada, fica o texto de quem editou; só o aviso de que veio do GConv sai
+            if (status.Head != _sugestao.Head)
+            {
+                if (CommitMessage == _sugestao.Mensagem) CommitMessage = "";
+                else DefinirSugestao(null);
+            }
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(CommitMessage) || Amend || Staged.Count + Unstaged.Count == 0) return;
+        var (repo, head, branch) = (_repo.Path, status.Head, status.Branch);
+        var s = await Task.Run(() => MensagemDoGConv.Achar(repo, head, branch));
+        if (s is null) return;
+        lock (Dispensadas) if (Dispensadas.Contains(s.Chave)) return;
+        // digitou ou marcou "Emendar" enquanto a pasta era lida
+        if (!string.IsNullOrWhiteSpace(CommitMessage) || Amend || _sugestao is not null) return;
+        MostrarSugestao(s);
+    }
+
+    /// <summary>Põe a mensagem do GConv no campo, com a linha que diz de onde ela veio (separado para o teste de tela).</summary>
+    internal void MostrarSugestao(MensagemDoGConv.Sugestao s)
+    {
+        CommitMessage = s.Mensagem;
+        DefinirSugestao(s);
+    }
+
+    /// <summary>Tira a mensagem do GConv do campo (é o mesmo que apagar o texto).</summary>
+    [RelayCommand]
+    private void DispensarSugestao() => CommitMessage = "";
     partial void OnAmendChanged(bool value)
     {
         OnPropertyChanged(nameof(CanCommit));
@@ -158,12 +231,18 @@ public sealed partial class ChangesViewModel : ObservableObject
                         ?? Staged.FirstOrDefault();
 
             if (again is null) LimparDiff();
+            else if (ReferenceEquals(again, again.Staged ? SelectedStaged : SelectedUnstaged))
+                // o mesmo arquivo continua aberto: a seleção não muda e não relia o diff, e salvar
+                // de novo um arquivo que já estava na lista só aparecia depois de trocar de aba.
+                // Diff igual ao da tela não é remontado (ShowDiffAsync compara)
+                await ShowDiffAsync(again);
             else if (again.Staged) SelectedStaged = again;
             else SelectedUnstaged = again;
 
             // o status saiu da mesma chamada: aplicar direto evita um segundo "git status"
             _main.ApplyStatus(_repo.Id, status);
             GuardarRemoto(status);
+            await SugerirDoGConvAsync(status);
             Operacao = GitService.OperacaoEmAndamento(_repo.Path);
             OnPropertyChanged(nameof(OperacaoTexto));
         }
@@ -407,6 +486,21 @@ public sealed partial class ChangesViewModel : ObservableObject
         OnPropertyChanged(nameof(RemoverRotulo));
         OnPropertyChanged(nameof(DescartarRotulo));
         OnPropertyChanged(nameof(IgnorarRotulo));
+        AvisarBotoes();
+    }
+
+    /// <summary>
+    /// Os botões do cabeçalho só ligam com algo a fazer. Com a lista vazia (ou só com
+    /// conflito, que não se prepara nem se descarta daqui) eles ficavam acesos e não faziam nada.
+    /// </summary>
+    public bool PodePrepararTudo => Alvo(_marcadosUnstaged, Unstaged).Any(f => f.PodePreparar);
+    public bool PodeDescartarTudo => Alvo(_marcadosUnstaged, Unstaged).Any(f => f.CanDiscard);
+    public bool PodeRemoverTudo => Alvo(_marcadosStaged, Staged).Count > 0;
+
+    private void AvisarBotoes()
+    {
+        foreach (var p in new[] { nameof(PodePrepararTudo), nameof(PodeDescartarTudo), nameof(PodeRemoverTudo) })
+            OnPropertyChanged(p);
     }
 
     /// <summary>Alvo dos botões do cabeçalho: os marcados (se 2+) ou a lista toda.</summary>
@@ -497,7 +591,8 @@ public sealed partial class ChangesViewModel : ObservableObject
 
     private void GuardarRemoto(RepoStatus status)
     {
-        _upstream = string.IsNullOrEmpty(status.Upstream) ? null : status.Upstream;
+        // par apagado no remoto não é para onde voltar: o reset daria erro do git
+        _upstream = status.TemPar ? status.Upstream : null;
         _ahead = status.Ahead;
         OnPropertyChanged(nameof(TemRemoto));
         OnPropertyChanged(nameof(VoltarAoRemotoRotulo));

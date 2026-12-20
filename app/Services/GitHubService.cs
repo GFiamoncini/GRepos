@@ -22,6 +22,7 @@ public sealed class CiRun
 /// <summary>Arquivo anexado a uma release.</summary>
 public sealed class ReleaseAsset
 {
+    public long Id { get; init; }
     public string Nome { get; init; } = "";
     public long Tamanho { get; init; }
     public string Url { get; init; } = "";
@@ -30,6 +31,7 @@ public sealed class ReleaseAsset
 /// <summary>Release publicada no GitHub — a fonte da atualização do próprio app.</summary>
 public sealed class Release
 {
+    public long Id { get; init; }
     public string Tag { get; init; } = "";
     public string Nome { get; init; } = "";
     public string Url { get; init; } = "";
@@ -38,6 +40,10 @@ public sealed class Release
     public string Notas { get; init; } = "";
     public DateTime? Publicada { get; init; }
     public List<ReleaseAsset> Arquivos { get; init; } = new();
+
+    /// <summary>Rascunho só aparece para quem tem acesso de escrita; não tem data de publicação.</summary>
+    public bool Rascunho { get; init; }
+    public bool PreRelease { get; init; }
 
     /// <summary>
     /// O executável que não precisa de nada instalado. É o único que serve para trocar
@@ -76,7 +82,11 @@ public sealed class Perfil
 public sealed record DiaContribuicao(DateTime Data, int Quantidade, int Nivel);
 
 /// <summary>O último ano de contribuições da conta, dia a dia, do domingo mais antigo ao hoje.</summary>
-public sealed record Contribuicoes(int Total, IReadOnlyList<DiaContribuicao> Dias);
+public sealed record Contribuicoes(int Total, IReadOnlyList<DiaContribuicao> Dias)
+{
+    /// <summary>Commits, PRs, revisões e issues do mesmo ano; nulo se a resposta não trouxe.</summary>
+    public ResumoDeContribuicoes? Resumo { get; init; }
+}
 
 /// <summary>Pull request, como aparece no cartão do painel.</summary>
 public sealed class PullRequest
@@ -98,6 +108,9 @@ public sealed class PullRequest
     public string Origem { get; init; } = "";
     public string Destino { get; init; } = "";
 
+    /// <summary>"dono/repo" de onde a origem vem: diferente do repositório quando o PR é de um fork.</summary>
+    public string OrigemRepo { get; init; } = "";
+
     /// <summary>Commit da ponta da origem: é por ele que se consultam as verificações.</summary>
     public string Sha { get; init; } = "";
     public string Corpo { get; init; } = "";
@@ -116,6 +129,13 @@ public sealed class PullRequest
 
     /// <summary>Comentários da conversa mais os feitos em linhas do código.</summary>
     public int Comentarios { get; init; }
+
+    public List<string> Responsaveis { get; init; } = new();
+
+    /// <summary>Revisão pedida e ainda não feita (quem já revisou sai desta lista).</summary>
+    public List<string> Revisores { get; init; } = new();
+    public string Marco { get; init; } = "";
+    public int MarcoNumero { get; init; }
 }
 
 /// <summary>Etiqueta (label) de uma issue: "bug", "enhancement"… com a cor que o GitHub dá a ela.</summary>
@@ -179,6 +199,10 @@ public sealed class Issue
     public DateTime? Atualizada { get; init; }
     public List<Etiqueta> Etiquetas { get; init; } = new();
     public List<string> Responsaveis { get; init; } = new();
+
+    /// <summary>Marco (milestone): título e número; zero quando não há.</summary>
+    public string Marco { get; init; } = "";
+    public int MarcoNumero { get; init; }
 }
 
 /// <summary>Uma verificação (check run) do commit de um PR.</summary>
@@ -220,11 +244,17 @@ public sealed class CiEtapa
     public string Nome { get; init; } = "";
     public string Situacao { get; init; } = "nenhum";
     public TimeSpan? Duracao { get; init; }
+
+    /// <summary>Início e fim do passo: é por eles que o log do job é recortado por passo.</summary>
+    public DateTime? Inicio { get; init; }
+    public DateTime? Fim { get; init; }
 }
 
 /// <summary>Job de uma execução, com seus passos em ordem.</summary>
 public sealed class CiJob
 {
+    /// <summary>Id do job na API: é o endereço do log dele.</summary>
+    public long Id { get; init; }
     public string Nome { get; init; } = "";
     public string Situacao { get; init; } = "nenhum";
     public string Url { get; init; } = "";
@@ -236,7 +266,7 @@ public sealed class CiJob
 /// Status da esteira pela API do GitHub. O token sai do credential manager que o
 /// próprio git usa — nada de pedir senha nem guardar credencial aqui.
 /// </summary>
-public static class GitHubService
+public static partial class GitHubService
 {
     private static readonly HttpClient Http = CriarCliente();
 
@@ -244,8 +274,26 @@ public static class GitHubService
     private static readonly ConcurrentDictionary<string, (DateTime Quando, CiRun Run)> Cache = new();
     private static readonly TimeSpan Validade = TimeSpan.FromSeconds(90);
 
-    /// <summary>Token por usuário: o credential manager guarda um para cada conta.</summary>
-    private static readonly ConcurrentDictionary<string, string?> Tokens = new();
+    /// <summary>
+    /// Token por usuário: o credential manager guarda um para cada conta. A falta dele vale só
+    /// por <see cref="EsperaAposFalhaDoToken"/>: o Windows que não entregou a credencial numa
+    /// hora entrega na outra, e guardada até fechar o app a falha virava 422 no painel.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, (string? Token, DateTime Quando, string Falha)> Tokens = new();
+
+    internal static readonly TimeSpan EsperaAposFalhaDoToken = TimeSpan.FromMinutes(1);
+
+    /// <summary>O guardado ainda serve: o token, ou a falta dele há menos de um minuto.</summary>
+    internal static bool TokenAindaVale((string? Token, DateTime Quando, string Falha) guardado, DateTime agora) =>
+        !string.IsNullOrEmpty(guardado.Token) || agora - guardado.Quando < EsperaAposFalhaDoToken;
+
+    private static bool TokenGuardado(string usuario, out string? token)
+    {
+        token = null;
+        if (!Tokens.TryGetValue(usuario, out var guardado) || !TokenAindaVale(guardado, DateTime.UtcNow)) return false;
+        token = guardado.Token;
+        return true;
+    }
 
     private static HttpClient CriarCliente()
     {
@@ -310,11 +358,58 @@ public static class GitHubService
     /// Token do Git Credential Manager. GCM_INTERACTIVE=never e GIT_TERMINAL_PROMPT=0
     /// garantem que nada abra janela de login: sem credencial salva, simplesmente falha.
     /// </summary>
-    private static async Task<string?> TokenAsync(string usuario)
+    private static Task<string?> TokenAsync(string usuario)
     {
-        if (Tokens.TryGetValue(usuario, out var guardado)) return guardado;
+        if (TokenGuardado(usuario, out var guardado)) return Task.FromResult(guardado);
 
+        // Ao abrir o app, perfil, pendências e as esteiras pedem o token juntos, antes de o
+        // primeiro voltar: eram oito credential managers (meio segundo de processador cada)
+        // disputando a máquina com a varredura. Quem chega no meio espera a mesma busca.
+        lock (TravaDosTokens)
+        {
+            if (TokenGuardado(usuario, out guardado)) return Task.FromResult(guardado);
+            if (TokensEmBusca.TryGetValue(usuario, out var emCurso)) return emCurso;
+
+            var busca = BuscarTokenAsync(usuario);
+            if (!busca.IsCompleted) TokensEmBusca[usuario] = busca;
+            return busca;
+        }
+    }
+
+    /// <summary>
+    /// Busca já o token da conta principal das preferências, para quem pedir depois encontrá-lo
+    /// pronto (ou a busca em andamento). Falha calada: o token é buscado de novo quando usado.
+    /// </summary>
+    public static async Task AdiantarTokenAsync()
+    {
+        try
+        {
+            var usuario = WorkspaceStore.Load().Settings.GithubUser;
+            if (usuario.Length > 0) await TokenAsync(usuario);
+        }
+        catch (Exception) { /* fica para quando o token for usado */ }
+    }
+
+    private static readonly object TravaDosTokens = new();
+    private static readonly Dictionary<string, Task<string?>> TokensEmBusca = new();
+
+    private static async Task<string?> BuscarTokenAsync(string usuario)
+    {
+        try
+        {
+            return await LerTokenAsync(usuario);
+        }
+        finally
+        {
+            lock (TravaDosTokens) TokensEmBusca.Remove(usuario);
+        }
+    }
+
+    private static async Task<string?> LerTokenAsync(string usuario)
+    {
+        Tempos.Marcar($"credential fill: início ({usuario})");
         string? token = null;
+        var falha = "";
         try
         {
             var entrada = "protocol=https\nhost=github.com\n" +
@@ -330,12 +425,14 @@ public static class GitHubService
                 if (linha.StartsWith("password=", StringComparison.Ordinal))
                     token = linha[9..].Trim();
         }
-        catch (Exception)
+        catch (Exception e)
         {
             token = null; // repositório público ainda funciona sem token
+            falha = e.Message;
         }
 
-        Tokens[usuario] = token;
+        Tokens[usuario] = (token, DateTime.UtcNow, falha);
+        Tempos.Marcar($"credential fill: fim ({usuario})");
         return token;
     }
 
@@ -355,7 +452,7 @@ public static class GitHubService
         if (helper.Length == 0)
             throw new InvalidOperationException(
                 "O git não tem gerenciador de credenciais configurado, então o token não ficaria " +
-                $"guardado em lugar nenhum. Configure um em Preferências → Contas (“{RotuloDoHelperPadrao}”) " +
+                $"guardado em lugar nenhum. Configure um em Configurações → Contas (“{RotuloDoHelperPadrao}”) " +
                 "e salve o token de novo.");
 
         await GitService.RunWithEnvAsync(
@@ -415,7 +512,7 @@ public static class GitHubService
     /// Helper que o botão das preferências configura. No Windows é o Gerenciador de
     /// Credenciais, que o git &gt;= 2.39 chama de "manager"; no Linux, o melhor instalado.
     /// Calculado a cada consulta: quem instala o libsecret com o app aberto vê a opção
-    /// ao reabrir as Preferências, sem reiniciar.
+    /// ao reabrir as Configurações, sem reiniciar.
     /// </summary>
     public static string HelperPadrao =>
         OperatingSystem.IsWindows() ? "manager" : HelperDoLinux();
@@ -488,7 +585,16 @@ public static class GitHubService
     }
 
     public static bool TemTokenGuardado(string usuario) =>
-        Tokens.TryGetValue(usuario, out var t) && !string.IsNullOrEmpty(t);
+        Tokens.TryGetValue(usuario, out var t) && !string.IsNullOrEmpty(t.Token);
+
+    /// <summary>
+    /// Por que não há token da conta, para quem precisa dele e não pode seguir sem: a sessão do
+    /// Windows sem as credenciais tem remédio próprio, e o resto vai para Configurações → Contas.
+    /// </summary>
+    public static string SemToken(string usuario) =>
+        Tokens.TryGetValue(usuario, out var t) && t.Falha.Contains("Unable to persist credentials", StringComparison.OrdinalIgnoreCase)
+            ? MensagensGit.CofreIndisponivel
+            : $"Sem o token da conta {usuario}, o GitHub não sabe quem é você. Confira em Configurações → Contas.";
 
     /// <summary>Token salvo para o usuário (usado ao expandir {{token}} na URL do remoto).</summary>
     public static Task<string?> TokenDoUsuarioAsync(string usuario) => TokenAsync(usuario);
@@ -525,10 +631,15 @@ public static class GitHubService
     /// <summary>Esquece o token em memória, forçando nova leitura do gerenciador.</summary>
     public static void EsquecerTokens() => Tokens.Clear();
 
-    public static async Task<CiRun> UltimaExecucaoAsync(string slug, string branch, string usuario = "")
+    /// <param name="semCache">
+    /// F5 e o acompanhamento de execução em andamento: o guardado de até 90 s mostrava
+    /// "rodando" numa esteira que já tinha terminado.
+    /// </param>
+    public static async Task<CiRun> UltimaExecucaoAsync(string slug, string branch, string usuario = "",
+        bool semCache = false)
     {
         var chave = slug + "@" + branch;
-        if (Cache.TryGetValue(chave, out var guardado) && DateTime.UtcNow - guardado.Quando < Validade)
+        if (!semCache && Cache.TryGetValue(chave, out var guardado) && DateTime.UtcNow - guardado.Quando < Validade)
             return guardado.Run;
 
         var run = await ConsultarAsync(slug, branch, usuario);
@@ -536,7 +647,13 @@ public static class GitHubService
         return run;
     }
 
-    public static void LimparCache() => Cache.Clear();
+    /// <summary>O Atualizar do painel: dados novos, e a conta sem token tenta de novo na hora.</summary>
+    public static void LimparCache()
+    {
+        Cache.Clear();
+        foreach (var (usuario, guardado) in Tokens)
+            if (string.IsNullOrEmpty(guardado.Token)) Tokens.TryRemove(usuario, out _);
+    }
 
     /// <summary>
     /// Qual execução representa o repositório na barra: a mais recente da branch, a não
@@ -604,7 +721,7 @@ public static class GitHubService
             throw new InvalidOperationException(
                 $"GitHub respondeu {(int)resp.StatusCode} ao consultar {oque}." +
                 (resp.StatusCode == System.Net.HttpStatusCode.NotFound
-                    ? " Repositório privado costuma exigir token em Preferências → Contas."
+                    ? " Repositório privado costuma exigir token em Configurações → Contas."
                     : ""));
 
         return await resp.Content.ReadAsStringAsync();
@@ -654,10 +771,13 @@ public static class GitHubService
                         Nome = Texto(s, "name"),
                         Situacao = Traduzir(Texto(s, "status"), Texto(s, "conclusion")),
                         Duracao = Intervalo(s),
+                        Inicio = Data(s, "started_at"),
+                        Fim = Data(s, "completed_at"),
                     });
 
             lista.Add(new CiJob
             {
+                Id = Longo(j, "id"),
                 Nome = Texto(j, "name"),
                 Situacao = Traduzir(Texto(j, "status"), Texto(j, "conclusion")),
                 Url = Texto(j, "html_url"),
@@ -728,7 +848,7 @@ public static class GitHubService
         var token = await TokenAsync(usuario);
         if (string.IsNullOrEmpty(token))
             throw new InvalidOperationException(
-                "Nenhum token encontrado. Configure em Preferências → Contas.");
+                "Nenhum token encontrado. Cadastre em Configurações → Contas.");
 
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -790,7 +910,7 @@ public static class GitHubService
     {
         if (string.IsNullOrWhiteSpace(login))
             throw new InvalidOperationException(
-                "Informe o usuário do GitHub em Preferências → Contas.");
+                "Informe o usuário do GitHub em Configurações → Contas.");
 
         login = login.Trim();
         // as duas consultas saem juntas: uma não depende da outra, e em sequência o
@@ -895,9 +1015,12 @@ public static class GitHubService
         var token = await TokenAsync(login);
         if (string.IsNullOrEmpty(token)) return null;
 
+        // os totais do resumo vêm na mesma consulta: o quadro não custa uma ida a mais ao GitHub
         const string consulta =
-            "query($login:String!){user(login:$login){contributionsCollection{contributionCalendar{" +
-            "totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}}}}";
+            "query($login:String!){user(login:$login){contributionsCollection{" +
+            "totalCommitContributions totalPullRequestContributions totalPullRequestReviewContributions " +
+            "totalIssueContributions restrictedContributionsCount " +
+            "contributionCalendar{totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}}}}";
         var corpo = JsonSerializer.Serialize(new { query = consulta, variables = new { login } });
 
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql");
@@ -945,7 +1068,19 @@ public static class GitHubService
                 }
             }
 
-        return new Contribuicoes(Inteiro(cal, "totalContributions"), dias);
+        return new Contribuicoes(Inteiro(cal, "totalContributions"), dias)
+        {
+            Resumo = col.TryGetProperty("totalCommitContributions", out _)
+                ? new ResumoDeContribuicoes
+                {
+                    Commits = Inteiro(col, "totalCommitContributions"),
+                    PullRequests = Inteiro(col, "totalPullRequestContributions"),
+                    Revisoes = Inteiro(col, "totalPullRequestReviewContributions"),
+                    Issues = Inteiro(col, "totalIssueContributions"),
+                    Privadas = Inteiro(col, "restrictedContributionsCount"),
+                }
+                : null,
+        };
     }
 
     /// <summary>Estrelas somadas e linguagens por frequência, a partir da lista de repos.</summary>
@@ -1038,6 +1173,8 @@ public static class GitHubService
             Estado = estado,
             Atualizado = Data(p, "updated_at"),
             Origem = temOrigem ? Texto(origem, "ref") : "",
+            OrigemRepo = temOrigem && origem.TryGetProperty("repo", out var repoOrigem) && repoOrigem.ValueKind == JsonValueKind.Object
+                ? Texto(repoOrigem, "full_name") : "",
             Destino = temDestino ? Texto(destino, "ref") : "",
             Sha = temOrigem ? Texto(origem, "sha") : "",
             Corpo = Texto(p, "body"),
@@ -1047,6 +1184,10 @@ public static class GitHubService
             Removidas = Inteiro(p, "deletions"),
             Mesclagem = Texto(p, "mergeable_state"),
             Comentarios = Inteiro(p, "comments") + Inteiro(p, "review_comments"),
+            Responsaveis = Logins(p, "assignees"),
+            Revisores = Logins(p, "requested_reviewers"),
+            Marco = MarcoDe(p).Titulo,
+            MarcoNumero = MarcoDe(p).Numero,
         };
     }
 
@@ -1140,12 +1281,13 @@ public static class GitHubService
     /// Escrita nos pull requests. O GitHub explica a recusa no corpo da resposta
     /// ("A pull request already exists…"), e é isso que interessa mostrar.
     /// </summary>
-    private static async Task<string> EscreverPrAsync(HttpMethod metodo, string url, object corpo, string usuario, string oque)
+    private static async Task<string> EscreverPrAsync(HttpMethod metodo, string url, object corpo, string usuario, string oque,
+        string? permissao = null)
     {
         var token = await TokenAsync(usuario);
         if (string.IsNullOrEmpty(token))
             throw new InvalidOperationException(
-                "Nenhum token encontrado. Configure em Preferências → Contas.");
+                "Nenhum token encontrado. Cadastre em Configurações → Contas.");
 
         using var req = new HttpRequestMessage(metodo, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -1156,11 +1298,12 @@ public static class GitHubService
         if (resp.IsSuccessStatusCode) return texto;
 
         throw new InvalidOperationException(
-            $"Não foi possível {oque}: " + MotivoDaRecusa((int)resp.StatusCode, texto));
+            $"Não foi possível {oque}: " + MotivoDaRecusa((int)resp.StatusCode, texto, permissao));
     }
 
     /// <summary>Traduz a recusa do GitHub; separado da rede para ser testado.</summary>
-    public static string MotivoDaRecusa(int codigo, string json)
+    /// <param name="permissao">O que falta ao token num 403, quando não é PR nem issue (release, segredo…).</param>
+    public static string MotivoDaRecusa(int codigo, string json, string? permissao = null)
     {
         var mensagens = new List<string>();
         try
@@ -1189,6 +1332,8 @@ public static class GitHubService
         var bruto = string.Join(" ", mensagens);
         bool Tem(string trecho) => bruto.Contains(trecho, StringComparison.OrdinalIgnoreCase);
 
+        if (Tem("tag_name already_exists"))
+            return "já existe uma release com essa tag. Edite a que existe.";
         if (Tem("already exists"))
             return "já existe um pull request aberto desta branch para o mesmo destino.";
         if (Tem("No commits between"))
@@ -1197,6 +1342,10 @@ public static class GitHubService
             return "a branch de origem não existe no GitHub. Envie a branch (Enviar) e tente de novo.";
         if (Tem("base invalid"))
             return "a branch de destino não existe no GitHub.";
+        if (Tem("pull request author"))
+            return "quem abriu o PR não pode ser revisor dele. Tire essa pessoa da lista de revisores.";
+        if (Tem("collaborators"))
+            return "só quem tem acesso ao repositório pode revisar.";
         if (Tem("your own pull request"))
             return "o GitHub não deixa aprovar nem pedir mudanças no próprio pull request. Comentar pode.";
         if (Tem("not mergeable"))
@@ -1207,6 +1356,7 @@ public static class GitHubService
         return codigo switch
         {
             401 => "o token não foi aceito.",
+            403 when permissao is not null => $"o token não tem permissão de escrita em {permissao}.",
             403 => "o token não tem permissão de escrita em pull requests e issues. Um PAT clássico precisa do " +
                    "escopo \"repo\"; um fine-grained, de \"Pull requests\" e \"Issues: Read and write\" neste repositório.",
             404 => "repositório ou pull request não encontrado — ou o token não enxerga este repositório.",
@@ -1296,6 +1446,27 @@ public static class GitHubService
         }
         return lista;
     }
+
+    /// <summary>
+    /// Quantas pessoas aprovaram e quantas pediram mudanças, pela última revisão de cada uma:
+    /// quem aprovou e depois pediu mudanças conta como pedido de mudanças, e revisão descartada
+    /// (DISMISSED) deixa de valer. Comentário solto não muda a situação de ninguém.
+    /// </summary>
+    public static (int Aprovaram, int PediramMudancas) SituacaoDasRevisoes(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var ultima = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in Lista(doc))
+        {
+            var estado = Texto(r, "state");
+            if (estado is "APPROVED" or "CHANGES_REQUESTED" or "DISMISSED") ultima[Login(r)] = estado;
+        }
+        return (ultima.Values.Count(e => e == "APPROVED"), ultima.Values.Count(e => e == "CHANGES_REQUESTED"));
+    }
+
+    public static async Task<(int Aprovaram, int PediramMudancas)> RevisoesDoPrAsync(string slug, int numero, string usuario = "") =>
+        SituacaoDasRevisoes(await BaixarAsync(
+            $"https://api.github.com/repos/{slug}/pulls/{numero}/reviews?per_page=100", usuario, "as revisões"));
 
     /// <summary>Comentários feitos numa linha do código, com o arquivo e a linha.</summary>
     public static List<Comentario> LerComentariosDeCodigo(string json)
@@ -1510,6 +1681,8 @@ public static class GitHubService
                 Atualizada = Data(i, "updated_at"),
                 Etiquetas = etiquetas,
                 Responsaveis = responsaveis,
+                Marco = MarcoDe(i).Titulo,
+                MarcoNumero = MarcoDe(i).Numero,
             });
         }
         return lista;
@@ -1567,6 +1740,7 @@ public static class GitHubService
             foreach (var a in assets.EnumerateArray())
                 arquivos.Add(new ReleaseAsset
                 {
+                    Id = Longo(a, "id"),
                     Nome = Texto(a, "name"),
                     Tamanho = a.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number
                         ? s.GetInt64() : 0,
@@ -1575,6 +1749,9 @@ public static class GitHubService
 
         return new Release
         {
+            Id = Longo(raiz, "id"),
+            Rascunho = raiz.TryGetProperty("draft", out var rasc) && rasc.ValueKind == JsonValueKind.True,
+            PreRelease = raiz.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True,
             Tag = Texto(raiz, "tag_name"),
             Nome = Texto(raiz, "name"),
             Url = Texto(raiz, "html_url"),

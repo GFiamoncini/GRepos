@@ -41,6 +41,9 @@ internal static class IsolamentoDoWorkspace
         // quando ela respondia, o view model de um teste já encerrado gravava o workspace
         // dele na pasta do GREPOS_HOME seguinte. A janela abria com o tamanho do outro.
         GRepos.ViewModels.MainViewModel.VersaoEmUsoDeTeste = "";
+
+        // as mensagens que o GConv deixa: a aba Alterações de todo teste lê a pasta, e nenhum lê a do GConv de verdade
+        MensagemDoGConv.PastaDeTeste = Path.Combine(raiz, "gconv-commit");
     }
 }
 

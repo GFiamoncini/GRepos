@@ -47,13 +47,13 @@ public static class Rotulos
     }
 
     /// <summary>
-    /// O canto da barra de status. Com versão carimbada, só ela: no executável baixado da
-    /// Release a data do arquivo é a do download e não diz nada, e o "build" ao lado fazia
-    /// parecer um build de desenvolvimento. Build local não tem versão; aí a data do
-    /// executável é o que mostra se o aberto é mesmo o recém-publicado.
+    /// A data ao lado da versão, no Sobre. Com versão carimbada, nada: no executável baixado da
+    /// Release a data do arquivo é a do download e não diz nada, e o "build" fazia parecer um
+    /// build de desenvolvimento. Build local não tem versão; aí a data do executável é o que
+    /// mostra se o aberto é mesmo o recém-publicado.
     /// </summary>
-    public static string TextoDaVersao(string versao, DateTime? arquivo) =>
-        versao.Length > 0 ? "versão " + versao
+    public static string DataDoBuild(string versao, DateTime? arquivo) =>
+        versao.Length > 0 ? ""
         : arquivo is { } quando ? $"build {quando:dd/MM HH:mm}"
         : "";
 
@@ -81,5 +81,15 @@ public static class Rotulos
         if (t.TotalHours >= 1) return $"{(int)t.TotalHours}h {t.Minutes:00}m";
         if (t.TotalMinutes >= 1) return $"{(int)t.TotalMinutes}m {t.Seconds:00}s";
         return $"{Math.Max(0, (int)t.TotalSeconds)}s";
+    }
+
+    /// <summary>Tamanho de arquivo: "820 B", "14,2 KB", "28,7 MB".</summary>
+    public static string Bytes(long bytes)
+    {
+        var pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+        if (bytes < 1024) return $"{Math.Max(0, bytes)} B";
+        if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.#", pt) + " KB";
+        if (bytes < 1024L * 1024 * 1024) return (bytes / 1024.0 / 1024).ToString("0.#", pt) + " MB";
+        return (bytes / 1024.0 / 1024 / 1024).ToString("0.##", pt) + " GB";
     }
 }

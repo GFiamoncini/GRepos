@@ -416,7 +416,7 @@ public class EsteiraTests
             .ToArray();
 
     /// <summary>Preenche a lista interna sem rede, pelo mesmo caminho do carregamento.</summary>
-    private static void Alimentar(EsteiraViewModel vm, IReadOnlyList<CiExecucao> execucoes)
+    internal static void Alimentar(EsteiraViewModel vm, IReadOnlyList<CiExecucao> execucoes)
     {
         var campo = typeof(EsteiraViewModel).GetField("_todas",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
@@ -452,17 +452,17 @@ public class EsteiraTests
     }
 
     [Fact]
-    public void Barra_de_status_mostra_so_a_versao_e_a_data_so_no_build_local()
+    public void Data_do_build_aparece_so_no_build_local()
     {
         var arquivo = new DateTime(2026, 11, 29, 16, 33, 0);
 
         // baixado da Release: a data é a do download, e o "build" parecia de desenvolvimento
-        Assert.Equal("versão 1.0.0.40", Rotulos.TextoDaVersao("1.0.0.40", arquivo));
-        Assert.Equal("versão 1.0.0.40-dev.3", Rotulos.TextoDaVersao("1.0.0.40-dev.3", arquivo));
+        Assert.Equal("", Rotulos.DataDoBuild("1.0.0.40", arquivo));
+        Assert.Equal("", Rotulos.DataDoBuild("1.0.0.40-dev.3", arquivo));
 
         // build local não tem versão: a data do executável é o que confere o aberto
-        Assert.Equal("build 29/11 16:33", Rotulos.TextoDaVersao("", arquivo));
-        Assert.Equal("", Rotulos.TextoDaVersao("", null));
+        Assert.Equal("build 29/11 16:33", Rotulos.DataDoBuild("", arquivo));
+        Assert.Equal("", Rotulos.DataDoBuild("", null));
     }
 
     [Fact]

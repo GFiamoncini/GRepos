@@ -11,41 +11,84 @@
         Icon="avares://GRepos/Assets/app.ico"
         Background="{DynamicResource Bg}">
 
-  <Grid x:Name="Layout">
+  <!-- o rodapé da sidebar e a barra de status têm a mesma altura (SharedSizeGroup Rodape): a
+       linha de cima dos dois se encontra -->
+  <Grid x:Name="Layout" Grid.IsSharedSizeScope="True">
     <Grid.ColumnDefinitions>
-      <!-- a sidebar não encolhe além do logo + os quatro ícones da barra;
-           a largura escolhida no divisor é guardada e volta na próxima abertura -->
+      <!-- a sidebar não encolhe além do filtro + os três ícones ao lado dele;
+           a largura escolhida no divisor é guardada e volta na próxima abertura.
+           O conteúdo não fica mais estreito que a barra de ferramentas compacta (só
+           ícones, nome e branch compridos): é a sidebar que cede na janela estreita, e
+           com ela na mínima as três colunas somam a janela mínima, 960 -->
       <ColumnDefinition Width="280" MinWidth="196" />
       <ColumnDefinition Width="4" />
-      <ColumnDefinition Width="*" MinWidth="420" />
+      <ColumnDefinition Width="*" MinWidth="760" />
     </Grid.ColumnDefinitions>
 
     <!-- ===================================================== sidebar -->
-    <Border Grid.Column="0" Classes="panel" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
-      <Grid RowDefinitions="Auto,Auto,*">
+    <Border Grid.Column="0" Classes="panel" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0"
+            Container.Name="sidebar" Container.Sizing="Width">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+          <RowDefinition Height="Auto" SharedSizeGroup="Rodape" />
+        </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="10,10,6,8">
-          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
-                      ClipToBounds="True">
-            <TextBlock Text="G" FontWeight="Bold" FontSize="15" />
-            <TextBlock Text="Repos" FontWeight="Bold" FontSize="15"
-                       Foreground="{DynamicResource Accent}" />
-          </StackPanel>
-          <Button Grid.Column="1" Classes="ghost icon" Content="&#xE710;"
-                  ToolTip.Tip="Adicionar repositório" Command="{Binding AddRepoCommand}" />
-          <Button Grid.Column="2" Classes="ghost icon" Content="&#xE8F4;"
-                  ToolTip.Tip="Novo grupo" Command="{Binding AddGroupCommand}" />
-          <Button Grid.Column="3" Classes="ghost icon" Content="&#xE72C;"
-                  ToolTip.Tip="Atualizar todos" IsEnabled="{Binding !Scanning}"
-                  Command="{Binding RefreshAllCommand}" />
-          <Button Grid.Column="4" Classes="ghost icon" Content="&#xE713;"
-                  ToolTip.Tip="Preferências" Command="{Binding OpenSettingsCommand}" />
+        <!-- o painel geral no alto, na faixa da barra de ferramentas (38), com o filtro embaixo.
+             O realce tem folga em volta das duas linhas de texto: com a altura delas, parecia
+             cortar a escrita. Recebe arraste como um grupo: soltar um grupo aqui o leva ao nível
+             principal (ArrasteNaArvore) -->
+        <Panel Grid.Row="0" x:Name="EntradaDoPainel" Margin="8,2,8,0" Height="36"
+               IsVisible="{Binding NoDoPainel, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <Panel DataContext="{Binding NoDoPainel}">
+            <Button x:Name="BotaoDoPainel" Classes="secaoTopo" Padding="10,0" Click="OnPainelClick"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                    ToolTip.Tip="Ver todos os repositórios em cartões">
+              <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Grid.Column="0" Text="&#xE80F;" FontSize="12" Classes="faint"
+                           FontFamily="{DynamicResource IconFont}"
+                           VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Titulo}" FontSize="11.5" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding Subtitulo}" Classes="faint" FontSize="10" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Border CornerRadius="6" BorderThickness="1.5" IsHitTestVisible="False"
+                    BorderBrush="{DynamicResource Accent}" IsVisible="{Binding AlvoDeSoltar}" />
+          </Panel>
+        </Panel>
+
+        <!-- o filtro e as ações numa linha só, como a pesquisa do GTerm; o nome do app fica na
+             barra de título. Cada ação com uma cor da paleta: verde acrescenta, roxo agrupa, azul atualiza -->
+        <Grid Grid.Row="1" x:Name="TopoDaLista" Classes="pesquisa" ColumnDefinitions="*,Auto,Auto,Auto"
+              Margin="10,5">
+          <TextBox Grid.Column="0" x:Name="CaixaFiltro" Classes="pesquisa"
+                   Watermark="Filtrar   Ctrl+F"
+                   ToolTip.Tip="Filtrar repositórios: Ctrl+F leva o foco para cá; Esc limpa e volta para a lista. Ctrl+Shift+F busca no GitHub"
+                   Text="{Binding Filter}">
+            <TextBox.InnerLeftContent>
+              <TextBlock Classes="glifo faint" Text="{x:Static controls:Glifos.Buscar}" FontSize="11"
+                         Margin="9,0,1,0" VerticalAlignment="Center" />
+            </TextBox.InnerLeftContent>
+          </TextBox>
+          <Button Grid.Column="1" Classes="redonda verde"
+                  ToolTip.Tip="Adicionar repositório" Command="{Binding AddRepoCommand}">
+            <TextBlock Classes="glifo" Text="{x:Static controls:Glifos.Adicionar}" />
+          </Button>
+          <Button Grid.Column="2" Classes="redonda roxo"
+                  ToolTip.Tip="Novo grupo" Command="{Binding AddGroupCommand}">
+            <TextBlock Classes="glifo" Text="{x:Static controls:Glifos.NovaPasta}" />
+          </Button>
+          <Button Grid.Column="3" Classes="redonda azul"
+                  ToolTip.Tip="Obter em todos os repositórios (fetch)" IsEnabled="{Binding !Scanning}"
+                  Command="{Binding ObterTodosCommand}">
+            <TextBlock Classes="glifo" Text="{x:Static controls:Glifos.Obter}" />
+          </Button>
         </Grid>
-
-        <TextBox Grid.Row="1" x:Name="CaixaFiltro" Margin="10,0,10,8"
-                 Watermark="Filtrar repositórios...   Ctrl+F"
-                 ToolTip.Tip="Ctrl+F leva o foco para cá; Esc limpa e volta para a lista"
-                 Text="{Binding Filter}" />
 
         <ListBox Grid.Row="2" x:Name="TreeList" ItemsSource="{Binding Tree}"
                  SelectionChanged="OnTreeSelectionChanged">
@@ -70,34 +113,15 @@
             <Style Selector="Border.pilula:pointerover > Panel > Border#Realce">
               <Setter Property="Opacity" Value="0.10" />
             </Style>
+            <!-- sidebar perto do mínimo: a pílula encolhe antes de encostar nos contadores -->
+            <ContainerQuery Name="sidebar" Query="max-width:230">
+              <Style Selector="Button.pilulaBranch">
+                <Setter Property="MaxWidth" Value="60" />
+              </Style>
+            </ContainerQuery>
           </ListBox.Styles>
 
           <ListBox.DataTemplates>
-
-            <!-- painel geral, no topo -->
-            <DataTemplate DataType="vm:PainelNode">
-              <Panel>
-              <Border Margin="8,4,8,2" CornerRadius="6" BorderThickness="1.5" IsHitTestVisible="False"
-                      BorderBrush="{DynamicResource Accent}" IsVisible="{Binding AlvoDeSoltar}" />
-              <Border Classes="linha" CornerRadius="5" Margin="8,4,8,2"
-                      ToolTip.Tip="Ver todos os repositórios em cartões">
-                <Grid ColumnDefinitions="Auto,*" Height="28" Margin="10,0">
-                  <TextBlock Grid.Column="0" Text="&#xE80F;" FontSize="12" Classes="faint"
-                             FontFamily="{DynamicResource IconFont}"
-                             VerticalAlignment="Center" />
-                  <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Titulo}" FontSize="11.5" FontWeight="SemiBold" />
-                    <TextBlock Text="{Binding Subtitulo}" Classes="faint" FontSize="10" />
-                  </StackPanel>
-                </Grid>
-              </Border>
-              </Panel>
-            </DataTemplate>
-
-            <!-- divisória: não é item clicável, só separa o painel dos grupos -->
-            <DataTemplate DataType="vm:SeparadorNode">
-              <Border Height="1" Margin="12,5" Background="{DynamicResource Border}" />
-            </DataTemplate>
 
             <!-- cabeçalho do grupo: pílula com a cor do grupo como acento suave -->
             <DataTemplate DataType="vm:GroupNode">
@@ -213,27 +237,51 @@
           </ListBox.DataTemplates>
         </ListBox>
 
+        <!-- configurações no rodapé da sidebar, longe das ações do dia a dia -->
+        <Border Grid.Row="3" x:Name="RodapeDaLista" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="8,6">
+          <Button Classes="secaoTopo" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                  Padding="2,2,8,2" ToolTip.Tip="Configurações: aparência, contas, terminal, a versão e as notas da versão"
+                  Command="{Binding OpenSettingsCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Panel Width="26" Height="26">
+                <Border CornerRadius="13" Opacity="0.14" Background="{DynamicResource Orange}" />
+                <TextBlock Text="&#xE713;" FontSize="13" Foreground="{DynamicResource Orange}"
+                           FontFamily="{DynamicResource IconFont}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Panel>
+              <TextBlock Text="Configurações" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Border>
+
       </Grid>
     </Border>
 
     <GridSplitter Grid.Column="1" x:Name="Divisor" Background="Transparent" ResizeDirection="Columns" />
 
     <!-- ======================================================== main -->
-    <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto">
+    <Grid Grid.Column="2">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" SharedSizeGroup="Rodape" />
+      </Grid.RowDefinitions>
 
-      <!-- barra de ferramentas -->
-      <Border Grid.Row="0" Background="{DynamicResource BgPanel}" Padding="10,4"
+      <!-- barra de ferramentas: sem espaço, fica só com os ícones (BarraCompacta) -->
+      <Border Grid.Row="0" x:Name="Barra" Background="{DynamicResource BgPanel}" Padding="10,4"
               BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1"
               IsVisible="{Binding HasSelection}">
         <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
           <StackPanel Grid.Column="0" Margin="2,0,12,0" VerticalAlignment="Center">
-            <TextBlock Text="{Binding RepoTitle}" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding RepoPath}" Classes="faint" FontSize="10.5" MaxWidth="300" />
+            <TextBlock Text="{Binding RepoTitle}" Classes="nomeNaBarra" FontWeight="SemiBold"
+                       ToolTip.Tip="{Binding RepoTitle}" />
+            <TextBlock Text="{Binding RepoPath}" Classes="faint nomeNaBarra" FontSize="10.5"
+                       ToolTip.Tip="{Binding RepoPath}" />
           </StackPanel>
 
           <!-- clique direito em Obter/Puxar: o que mais vem junto (tags, branches) -->
-          <controls:ToolButton Grid.Column="1" Label="Obter" Icon="{StaticResource IconFetch}"
-                               ToolTip.Tip="Buscar novidades do remoto (fetch). Clique direito: opções"
+          <controls:ToolButton Grid.Column="1" Label="Obter" Glifo="{x:Static controls:Glifos.Obter}" Classes="azul"
+                               ToolTip.Tip="Buscar novidades do remoto (fetch). F5 verifica alterações no remoto e a esteira. Clique direito: opções"
                                IsEnabled="{Binding !Busy}" Command="{Binding FetchCommand}">
             <controls:ToolButton.ContextMenu>
               <ContextMenu>
@@ -246,9 +294,9 @@
               </ContextMenu>
             </controls:ToolButton.ContextMenu>
           </controls:ToolButton>
-          <controls:ToolButton Grid.Column="2" Label="Puxar" Icon="{StaticResource IconPull}"
-                               Badge="{Binding BehindBadge}"
-                               ToolTip.Tip="Trazer os commits do remoto (pull). Clique direito: opções"
+          <controls:ToolButton Grid.Column="2" Label="Puxar" Glifo="{x:Static controls:Glifos.Puxar}" Classes="verde"
+                               Badge="{Binding PuxarBadge}"
+                               ToolTip.Tip="{Binding PuxarTooltip}"
                                IsEnabled="{Binding !Busy}" Command="{Binding PullCommand}">
             <controls:ToolButton.ContextMenu>
               <ContextMenu>
@@ -261,40 +309,75 @@
               </ContextMenu>
             </controls:ToolButton.ContextMenu>
           </controls:ToolButton>
-          <controls:ToolButton Grid.Column="3" Label="Enviar" Icon="{StaticResource IconPush}"
-                               Badge="{Binding AheadBadge}"
-                               ToolTip.Tip="Enviar os commits locais (push)"
-                               IsEnabled="{Binding !Busy}" Command="{Binding PushCommand}" />
+          <controls:ToolButton Grid.Column="3" Label="Enviar" Glifo="{x:Static controls:Glifos.Enviar}" Classes="laranja"
+                               Badge="{Binding EnviarBadge}"
+                               ToolTip.Tip="{Binding EnviarTooltip}" ToolTip.ShowOnDisabled="True"
+                               IsEnabled="{Binding PodeEnviar}" Command="{Binding PushCommand}" />
           <!-- fora da main o botão fica destacado: é fácil esquecer em que branch se está -->
-          <controls:ToolButton Grid.Column="4" Label="{Binding BranchCaption}"
-                               Icon="{StaticResource IconBranch}"
+          <controls:ToolButton Grid.Column="4" Label="{Binding BranchCaption}" Classes="semCompactar roxo"
+                               Glifo="{x:Static controls:Glifos.Branch}"
                                Classes.destacado="{Binding ForaDaPrincipal}"
                                ToolTip.Tip="{Binding BranchTooltip}"
                                IsEnabled="{Binding !Busy}" Command="{Binding OpenBranchesCommand}" />
           <StackPanel Grid.Column="5" Orientation="Horizontal">
-            <controls:ToolButton Label="Esconder" Icon="{StaticResource IconStash}"
+            <controls:ToolButton Label="Esconder" Glifo="{x:Static controls:Glifos.Esconder}" Classes="amarelo"
                                  Badge="{Binding StashBadge}"
                                  ToolTip.Tip="Guardar ou recuperar alterações (stash)"
                                  IsEnabled="{Binding !Busy}" Command="{Binding OpenStashCommand}" />
-            <controls:ToolButton Label="Desfazer" Icon="{StaticResource IconDesfazer}"
+            <controls:ToolButton Label="Desfazer" Glifo="{x:Static controls:Glifos.Desfazer}" Classes="cinza"
                                  ToolTip.Tip="Desfazer a última ação: commit, emenda, reset, merge, pull, cherry-pick, troca de branch"
                                  IsEnabled="{Binding !Busy}" Command="{Binding DesfazerCommand}" />
           </StackPanel>
 
+          <!-- aviso compacto no vão livre da barra, ao lado do botão que foi clicado. O painel
+               ocupa o vão inteiro: é a largura dele que diz se o aviso cabe aqui -->
+          <Panel Grid.Column="6" x:Name="VaoDaBarra">
+            <Border IsVisible="{Binding AvisoNaBarra}" ToolTip.Tip="{Binding StatusCompleto}"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,10,0"
+                    MaxWidth="520" CornerRadius="7" ClipToBounds="True"
+                    Background="{DynamicResource BgRaised}" BorderThickness="1.5"
+                    BorderBrush="{Binding StatusAccent, Converter={x:Static local:Converters.ResourceBrush}}">
+              <Panel>
+                <Border Opacity="0.13" IsHitTestVisible="False"
+                        Background="{Binding StatusAccent, Converter={x:Static local:Converters.ResourceBrush}}" />
+                <Grid ColumnDefinitions="Auto,*" Margin="8,3,11,3">
+                  <Border Grid.Column="0" Width="18" Height="18" CornerRadius="9" VerticalAlignment="Center"
+                          Background="{Binding StatusAccent, Converter={x:Static local:Converters.ResourceBrush}}">
+                    <TextBlock Text="{Binding StatusIcone}" FontSize="10.5" FontWeight="Bold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{DynamicResource BgRaised}" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusTitulo}" FontWeight="SemiBold" FontSize="12"
+                               TextTrimming="CharacterEllipsis" IsVisible="{Binding TemStatusTitulo}" />
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="11.5"
+                               TextTrimming="CharacterEllipsis" IsVisible="{Binding TemStatusDetalhe}" />
+                  </StackPanel>
+                </Grid>
+              </Panel>
+            </Border>
+          </Panel>
+
           <!-- esteira: só aparece quando o repositório tem GitHub Actions -->
           <StackPanel Grid.Column="7" Orientation="Horizontal">
             <!-- pull requests: lista, cria o da branch atual e mescla, sem ir ao navegador -->
-            <controls:ToolButton Label="PRs" Icon="{StaticResource IconPr}"
+            <controls:ToolButton Label="PRs" Glifo="{x:Static controls:Glifos.PullRequest}" Classes="roxo"
                                  Badge="{Binding PrBadge}" IsVisible="{Binding TemGitHub}"
                                  ToolTip.Tip="Pull requests do repositório: ver, criar o da branch atual e mesclar"
                                  Command="{Binding AbrirPullRequestsCommand}" />
-            <controls:ToolButton Label="Issues" Icon="{StaticResource IconIssue}"
+            <controls:ToolButton Label="Issues" Glifo="{x:Static controls:Glifos.Issue}" Classes="verde"
                                  IsVisible="{Binding TemGitHub}"
                                  ToolTip.Tip="Issues do repositório: abertas, fechadas e etiquetas"
                                  Command="{Binding AbrirIssuesCommand}" />
-            <controls:ToolButton Label="{Binding CiRotulo}" Icon="{StaticResource IconEsteira}"
+            <controls:ToolButton Label="Releases" Glifo="{x:Static controls:Glifos.Release}" Classes="amarelo"
+                                 IsVisible="{Binding TemGitHub}"
+                                 ToolTip.Tip="Releases do repositório: criar, editar, anexar arquivos e publicar"
+                                 Command="{Binding AbrirReleasesCommand}" />
+            <controls:ToolButton Label="{Binding CiRotulo}" Glifo="{x:Static controls:Glifos.Esteira}"
                                  ToolTip.Tip="{Binding CiTooltip}" IsVisible="{Binding TemCi}"
                                  Foreground="{Binding CiCor, Converter={x:Static local:Converters.ResourceBrush}}"
+                                 Background="{Binding CiHex, Converter={x:Static local:Converters.SoftBrush}}"
+                                 BorderBrush="{Binding CiHex, Converter={x:Static local:Converters.EdgeBrush}}"
                                  Command="{Binding AbrirEsteiraCommand}" />
           </StackPanel>
 
@@ -302,28 +385,28 @@
                   Background="{DynamicResource Border}" IsVisible="{Binding TemCiOuGitHub}" />
 
           <!-- abrir o repositório: no GitHub, na pasta do sistema e no terminal -->
-          <controls:ToolButton Grid.Column="9" Label="Remoto" Icon="{StaticResource IconRemoto}"
+          <controls:ToolButton Grid.Column="9" Label="Remoto" Glifo="{x:Static controls:Glifos.Remoto}" Classes="soIcone azul"
                                ToolTip.Tip="Abrir o repositório no GitHub"
                                IsVisible="{Binding TemRemoto}"
                                Command="{Binding AbrirRemotoCommand}" />
-          <controls:ToolButton Grid.Column="10" Label="Local" Icon="{StaticResource IconLocal}"
+          <controls:ToolButton Grid.Column="10" Label="Local" Glifo="{x:Static controls:Glifos.Pasta}" Classes="soIcone amarelo"
                                ToolTip.Tip="{x:Static svc:Plataforma.DicaAbrirPasta}"
                                Command="{Binding AbrirPastaCommand}" />
-          <controls:ToolButton Grid.Column="11" Label="Terminal" Icon="{StaticResource IconTerminal}"
+          <controls:ToolButton Grid.Column="11" Label="Terminal" Glifo="{x:Static controls:Glifos.Terminal}" Classes="soIcone cinza"
                                ToolTip.Tip="{x:Static svc:Plataforma.DicaTerminalEmbutido}"
                                Command="{Binding AlternarTerminalCommand}" Classes.destacado="{Binding TerminalAberto}" />
 
           <Border Grid.Column="12" Width="1" Margin="8,8" VerticalAlignment="Stretch"
                   Background="{DynamicResource Border}" />
 
-          <controls:ToolButton Grid.Column="13" Label="Lado a lado" Icon="{StaticResource IconSplit}"
+          <controls:ToolButton Grid.Column="13" Label="Lado a lado" Glifo="{x:Static controls:Glifos.LadoALado}" Classes="soIcone cinza"
                                ToolTip.Tip="Alternar entre diff lado a lado e unificado"
                                Command="{Binding ToggleSplitCommand}" />
-          <controls:ToolButton Grid.Column="14" Label="Quebrar linha" Icon="{StaticResource IconWrap}"
+          <controls:ToolButton Grid.Column="14" Label="Quebrar linha" Glifo="{x:Static controls:Glifos.QuebrarLinha}" Classes="soIcone cinza"
                                Classes.destacado="{Binding WrapDiff}"
                                ToolTip.Tip="Quebrar linhas longas do diff em vez de rolar na horizontal"
                                Command="{Binding ToggleWrapCommand}" />
-          <controls:ToolButton Grid.Column="15" Label="Ajustes" Icon="{StaticResource IconConfig}"
+          <controls:ToolButton Grid.Column="15" Label="Ajustes" Glifo="{x:Static controls:Glifos.Ajustes}" Classes="soIcone cinza"
                                ToolTip.Tip="Configurar repositório"
                                Command="{Binding OpenRepoConfigCommand}" />
         </Grid>
@@ -342,8 +425,13 @@
                      FontWeight="SemiBold" HorizontalAlignment="Center" />
           <TextBlock Classes="faint" TextWrapping="Wrap" TextAlignment="Center" TextTrimming="None"
                      Text="Adicione seus repositórios, organize-os em grupos e marque os pares Origem × Destino para acompanhar os dois bancos na mesma tela." />
-          <Button Classes="primary" Content="+ Adicionar repositório" HorizontalAlignment="Center"
-                  Command="{Binding AddRepoCommand}" />
+          <Button Classes="primary verde" HorizontalAlignment="Center"
+                  Command="{Binding AddRepoCommand}">
+            <StackPanel Classes="comIcone">
+              <TextBlock Classes="glifo" Text="{x:Static controls:Glifos.Adicionar}" />
+              <TextBlock Text="+ Adicionar repositório" />
+            </StackPanel>
+          </Button>
         </StackPanel>
 
         <StackPanel IsVisible="{Binding ShowError}" HorizontalAlignment="Center"
@@ -386,23 +474,24 @@
       <views:TerminalPanel Grid.Row="2" x:Name="PainelTerminal" IsVisible="{Binding TerminalVisivel}" />
       </Grid>
 
-      <!-- barra de status -->
-      <Border Grid.Row="2" Background="{DynamicResource BgPanel}" Padding="12,4"
+      <!-- barra de status. A versão e o procurar atualização ficam no Sobre das Configurações,
+           como no GTerm; aqui só o convite, quando há versão nova -->
+      <Border Grid.Row="2" x:Name="BarraDeStatus" Background="{DynamicResource BgPanel}" Padding="12,4"
               BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
         <!-- tudo centralizado na vertical: sem isso cada item se alinha pelo próprio
              tamanho e o botão fica um fio acima do texto ao lado -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Height="22">
+        <Grid ColumnDefinitions="*,Auto,Auto" Height="22">
           <TextBlock Grid.Column="0" Text="{Binding StatusLine}" Classes="faint" FontSize="11"
                      VerticalAlignment="Center" />
 
           <!-- discreto, mas com a cor de destaque: é novidade, não é erro -->
           <!-- as dicas dos botões da barra abrem para cima: na borda de baixo da tela a
                dica padrão não cabe sob o ponteiro, cai em cima do botão e engole o clique -->
-          <Button Grid.Column="1" Classes="tiny" Margin="0,0,14,0" VerticalAlignment="Center" Height="22"
+          <Button Grid.Column="1" Classes="tiny azul" Margin="0,0,14,0" VerticalAlignment="Center" Height="22"
                   ToolTip.Placement="Top" ToolTip.VerticalOffset="-6"
                   IsVisible="{Binding TemAtualizacao}"
-                  IsEnabled="{Binding !Atualizando}" Command="{Binding AtualizarAgoraCommand}"
-                  ToolTip.Tip="Baixa o executável da nova versão e reinicia o aplicativo">
+                  IsEnabled="{Binding !Atualizando}" Command="{Binding AtualizacaoCommand}"
+                  ToolTip.Tip="Confere de novo, pergunta e baixa a versão nova, reiniciando o aplicativo">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{DynamicResource Accent}" />
               <TextBlock Text="{Binding AtualizacaoAviso}" FontSize="11" VerticalAlignment="Center" />
@@ -411,29 +500,13 @@
 
           <TextBlock Grid.Column="2" Text="{Binding RepoCountText}" Classes="faint" FontSize="11"
                      VerticalAlignment="Center" />
-          <!-- a versão é o gatilho natural do changelog: clicar nela abre as novidades -->
-          <Button Grid.Column="3" Classes="tiny" Margin="14,0,0,0" VerticalAlignment="Center" Height="22"
-                  ToolTip.Placement="Top" ToolTip.VerticalOffset="-6"
-                  Command="{Binding AbrirNovidadesCommand}"
-                  ToolTip.Tip="Ver o que mudou em cada versão">
-            <TextBlock Text="{Binding VersaoTexto}" Classes="faint" FontSize="11" />
-          </Button>
-
-          <!-- só o ícone: a versão ao lado já diz do que se trata. Ganha a cor de
-               destaque quando há versão nova, para o aviso não depender só do texto -->
-          <Button Grid.Column="4" Classes="icon" Content="&#xE895;" Width="28" Height="22"
-                  ToolTip.Placement="Top" ToolTip.VerticalOffset="-6"
-                  FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
-                  Foreground="{Binding CorDoIconeAtualizacao, Converter={x:Static local:Converters.ResourceBrush}}"
-                  IsEnabled="{Binding !VerificandoAtualizacao}"
-                  Command="{Binding ProcurarAtualizacaoCommand}"
-                  ToolTip.Tip="{Binding DicaDoIconeAtualizacao}" />
         </Grid>
       </Border>
 
       <!-- aviso: a cor diz o que aconteceu antes de se ler o texto. Verde deu certo,
-           vermelho falhou, amarelo ainda está rodando, azul é só informação -->
-      <Border Grid.Row="1" IsVisible="{Binding HasStatusMessage}"
+           vermelho falhou, amarelo ainda está rodando, azul é só informação. Aqui ficam
+           os erros e o que não coube na barra -->
+      <Border Grid.Row="1" IsVisible="{Binding AvisoNoRodape}"
               HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16"
               MinWidth="300" MaxWidth="720" CornerRadius="9" ClipToBounds="True"
               Background="{DynamicResource BgRaised}" BorderThickness="1.5"
@@ -456,8 +529,10 @@
               <TextBlock Text="{Binding StatusMessage}" FontSize="12" TextWrapping="Wrap"
                          TextTrimming="None" IsVisible="{Binding TemStatusDetalhe}" />
             </StackPanel>
-            <Button Grid.Column="2" Classes="tiny" Content="&#x2715;" VerticalAlignment="Top"
-                    Command="{Binding DismissStatusCommand}" ToolTip.Tip="Fechar o aviso" />
+            <Button Grid.Column="2" Classes="tiny redonda cinza" VerticalAlignment="Top"
+                    Command="{Binding DismissStatusCommand}" ToolTip.Tip="Fechar o aviso">
+              <TextBlock Classes="glifo" Text="{x:Static controls:Glifos.Fechar}" />
+            </Button>
           </Grid>
         </Panel>
       </Border>

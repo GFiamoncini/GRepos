@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using GRepos.Models;
@@ -16,7 +17,15 @@ public sealed record Aviso(string Titulo, string Detalhe = "");
 /// </summary>
 public static class MensagensGit
 {
-    private static string Commits(int n) => n == 1 ? "1 commit" : $"{n} commits";
+    internal static string Commits(int n) => n == 1 ? "1 commit" : $"{n} commits";
+    internal static string Arquivos(int n) => n == 1 ? "1 arquivo" : $"{n} arquivos";
+
+    /// <summary>
+    /// O par da branch não existe no remoto: apagado lá, e o Obter acabou de podar a
+    /// referência. Antes saía "em dia com o remoto", com o Enviar desligado.
+    /// </summary>
+    private static string SemPar(RepoStatus s) =>
+        $"A branch {s.Branch} está sem par: {s.Upstream} não existe no remoto. Use Enviar para criá-la lá.";
 
     /// <summary>"Obter" não muda os arquivos: o que importa é o que ficou para puxar.</summary>
     public static Aviso Obtido(RepoStatus? depois)
@@ -24,10 +33,61 @@ public static class MensagensGit
         if (depois is null) return new Aviso("Obter concluído");
         if (string.IsNullOrEmpty(depois.Upstream))
             return new Aviso("Obter concluído", $"A branch {depois.Branch} ainda não tem par no remoto.");
+        if (depois.ParAusente) return new Aviso("Obter concluído", SemPar(depois));
 
         return depois.Behind > 0
             ? new Aviso("Obter concluído", $"Há {Commits(depois.Behind)} no remoto para puxar em {depois.Branch}.")
             : new Aviso("Obter concluído", $"Nada novo no remoto para {depois.Branch}.");
+    }
+
+    /// <summary>
+    /// O Obter de todos os repositórios num aviso só: quantos vieram, onde ficou algo para
+    /// puxar e onde deu erro, com o motivo do primeiro.
+    /// </summary>
+    public static Aviso ObtidoEmTodos(IReadOnlyList<(string Nome, ResultadoDoLote Resultado, RepoStatus? Depois)> repos)
+    {
+        var erros = repos.Where(r => r.Resultado.Situacao == "erro").ToList();
+        var obtidos = repos.Count - erros.Count;
+        var aPuxar = repos.Where(r => r.Resultado.Situacao != "erro" && r.Depois is { Behind: > 0 })
+                          .Select(r => r.Nome).ToList();
+
+        var detalhe = (obtidos == 1 ? "1 repositório obtido" : $"{obtidos} repositórios obtidos") +
+                      (aPuxar.Count == 0 ? ", nada novo para puxar." : $"; commits para puxar em {Nomes(aPuxar)}.");
+        if (erros.Count == 0) return new Aviso("Obter concluído", detalhe);
+
+        var motivo = $"{erros[0].Nome}: {Erro("obter", erros[0].Resultado.Mensagem).Detalhe}";
+        return new Aviso($"Obter concluído, {erros.Count} com erro",
+            erros.Count == 1
+                ? $"{detalhe} Erro em {motivo}"
+                : $"{detalhe} Erro em {Nomes(erros.Select(e => e.Nome).ToList())}. {motivo}");
+    }
+
+    /// <summary>"A, B e C"; passando de cinco, "A, B, C, D, E e mais N": o aviso tem uma linha.</summary>
+    internal static string Nomes(IReadOnlyList<string> nomes) => nomes.Count switch
+    {
+        1 => nomes[0],
+        <= 5 => string.Join(", ", nomes.Take(nomes.Count - 1)) + " e " + nomes[^1],
+        _ => string.Join(", ", nomes.Take(5)) + $" e mais {nomes.Count - 5}",
+    };
+
+    /// <summary>
+    /// F5: aviso próprio, separado do "Obter" do botão. Diz os dois lados — o que há
+    /// para puxar e o que há para enviar —, que é o que se quer saber ao atualizar.
+    /// </summary>
+    public static Aviso Verificado(RepoStatus? depois)
+    {
+        const string titulo = "Alterações verificadas";
+        if (depois is null) return new Aviso(titulo);
+        if (string.IsNullOrEmpty(depois.Upstream))
+            return new Aviso(titulo, $"A branch {depois.Branch} ainda não tem par no remoto.");
+        if (depois.ParAusente) return new Aviso(titulo, SemPar(depois));
+
+        var partes = new System.Collections.Generic.List<string>();
+        if (depois.Behind > 0) partes.Add($"{Commits(depois.Behind)} para puxar");
+        if (depois.Ahead > 0) partes.Add($"{Commits(depois.Ahead)} para enviar");
+        return partes.Count == 0
+            ? new Aviso(titulo, $"{depois.Branch} está em dia com o remoto.")
+            : new Aviso(titulo, $"Há {string.Join(" e ", partes)} em {depois.Branch}.");
     }
 
     /// <summary>Quantos commits chegaram: os que faltavam antes menos os que ainda faltam.</summary>
@@ -48,8 +108,8 @@ public static class MensagensGit
     {
         if (depois is null) return new Aviso("Enviar concluído");
 
-        // a branch não existia no remoto: o envio a criou lá
-        if (antes is not null && string.IsNullOrEmpty(antes.Upstream) && !string.IsNullOrEmpty(depois.Upstream))
+        // a branch não existia no remoto, nova ou com o par apagado: o envio a criou lá
+        if (antes is not null && !antes.TemPar && depois.TemPar)
             return new Aviso("Enviar concluído", $"Branch {depois.Branch} criada no remoto.");
 
         var enviados = Math.Max(0, (antes?.Ahead ?? 0) - depois.Ahead);
@@ -134,6 +194,15 @@ public static class MensagensGit
         return m.Success ? m.Groups[1].Value : null;
     }
 
+    /// <summary>
+    /// O Git Credential Manager recusa até a leitura ("Unable to persist credentials with the
+    /// 'wincredman' credential store") quando a sessão do Windows abriu sem o cofre de
+    /// credenciais: foi o que aconteceu no login automático depois de uma atualização (02/12/2026).
+    /// </summary>
+    public const string CofreIndisponivel =
+        "O Windows não está entregando as credenciais nesta sessão. Saia da conta do Windows e entre de novo: " +
+        "costuma acontecer quando ele entra sozinho depois de uma atualização.";
+
     /// <summary>A mensagem veio crua do git (em inglês), e não de um texto que o app escreveu.</summary>
     public static bool PareceDoGit(string mensagem) =>
         new[] { "fatal:", "error:", "hint:", "rejected", "CONFLICT" }
@@ -152,18 +221,22 @@ public static class MensagensGit
         // mensagens que o próprio app já escreve em português passam como estão
         if (!PareceDoGit(mensagem)) return new Aviso(titulo, mensagem.Trim());
 
+        // antes do "could not read Username", que o git escreve logo depois deste
+        if (Tem("Unable to persist credentials"))
+            return new Aviso(titulo, CofreIndisponivel);
+
         if (Tem("non-fast-forward") || Tem("fetch first") || Tem("Updates were rejected"))
             return new Aviso(titulo, "O remoto tem commits que você ainda não tem. Use Puxar e envie de novo.");
         // "unable to access" não entra: o git escreve isso também em 403, 404 e credencial recusada
         if (Tem("Could not resolve host") || Tem("Failed to connect") || Tem("Connection timed out") || Tem("Could not connect"))
             return new Aviso(titulo, "Sem conexão com o servidor. Confira a internet ou a VPN e tente de novo.");
         if (Tem("Authentication failed") || Tem("Invalid username or"))
-            return new Aviso(titulo, "O GitHub não aceitou a credencial. Confira o usuário e o token em Preferências → Contas.");
+            return new Aviso(titulo, "O GitHub não aceitou a credencial. Confira o usuário e o token em Configurações → Contas.");
         // aqui o GitHub nem chegou a ver credencial: o git não achou nenhuma guardada e não
         // tinha a quem perguntar (sem terminal, ou com GIT_TERMINAL_PROMPT=0)
         if (Tem("could not read Username") || Tem("could not read Password"))
             return new Aviso(titulo, "O git não achou credencial guardada para esta conta. Salve o token em " +
-                                     "Preferências → Contas e confira, lá, se há um gerenciador de credenciais configurado.");
+                                     "Configurações → Contas e confira, lá, se há um gerenciador de credenciais configurado.");
         if (Tem("Permission denied") || Tem("Write access to repository not granted") || Tem("returned error: 403"))
             return new Aviso(titulo, "Sua conta não tem permissão de escrita neste repositório.");
         if (Tem("Repository not found") || Tem("returned error: 404"))

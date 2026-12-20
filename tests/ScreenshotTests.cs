@@ -182,6 +182,169 @@ public class ScreenshotTests
         }
     }
 
+    /// <summary>
+    /// Com um repositório aberto, sucesso, informação e andamento vão para o vão da barra, ao
+    /// lado do Desfazer. Erro continua no cartão de baixo, e janela estreita também cai nele.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Aviso_compacto_na_barra_e_erro_no_cartao_de_baixo()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "grepos-avisobarra-" + Path.GetRandomFileName());
+        var repo = Path.Combine(home, "Financeiro");
+        Directory.CreateDirectory(repo);
+        var antes = Environment.GetEnvironmentVariable("GREPOS_HOME");
+        Environment.SetEnvironmentVariable("GREPOS_HOME", home);
+        try
+        {
+            await Task.Run(() => GitService.RunAsync(repo, new[] { "init", "-q", "-b", "main" }));
+
+            // gravado antes: a janela recarrega o workspace ao abrir e levaria a seleção junto
+            var ws = new Workspace { Groups = { new Group { Id = "mod", Name = "Módulos", Color = "#2F7BE8" } } };
+            ws.Repos.Add(new Repo { Id = "fin", Name = "Financeiro", Path = repo, GroupId = "mod" });
+            WorkspaceStore.Save(ws);
+
+            var janela = new MainWindow();
+            var vm = (MainViewModel)janela.DataContext!;
+            await vm.InitAsync();
+
+            // a primeira passada de layout é a que mede o vão
+            ShotJanela(janela, "aviso-barra-vazia", 1440, 300);
+            await janela.Carga;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            vm.SelecionarRepositorio(vm.Tree.OfType<RepoNode>().Single().Id);
+            Assert.True(vm.HasSelection);
+            ShotJanela(janela, "aviso-barra-vazia", 1440, 300);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.VaoDaBarra >= MainViewModel.VaoMinimoParaAviso, $"vão de {vm.VaoDaBarra}");
+
+            foreach (var (tipo, titulo, detalhe) in new[]
+                     {
+                         ("sucesso", "Puxar concluído", "3 commits novos em develop."),
+                         ("andamento", "Obter em andamento…", "Financeiro"),
+                         ("info", "", "Financeiro foi para DBISAM / Fiscal."),
+                     })
+            {
+                vm.Avisar(tipo, titulo, detalhe);
+                Assert.True(vm.AvisoNaBarra);
+                Assert.False(vm.AvisoNoRodape);
+                ShotJanela(janela, "aviso-barra-" + tipo, 1440, 300);
+            }
+
+            vm.Avisar("erro", "Não foi possível enviar", "O remoto tem commits que você ainda não tem. Use Puxar e envie de novo.");
+            Assert.False(vm.AvisoNaBarra);
+            Assert.True(vm.AvisoNoRodape);
+            ShotJanela(janela, "aviso-barra-erro", 1440, 300);
+
+            // janela na mínima com a barra cheia (repositório do GitHub): o vão fica estreito
+            // e o aviso volta para o cartão de baixo. O estado do GitHub entra direto, depois
+            // de a consulta do remoto (sem origin) terminar, que ela zera tudo ao começar
+            await Espera.Ate(() => vm.SemRemoto);
+            vm.RemoteWebUrl = "https://github.com/bmsoft/financeiro";
+            vm.TemGitHub = true;
+            vm.CiSituacao = "sucesso";
+            vm.Avisar("sucesso", "Puxar concluído", "3 commits novos em develop.");
+            var minima = (int)janela.MinWidth;
+            ShotJanela(janela, "aviso-barra-estreita", minima, 300);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.AvisoNoRodape, $"vão de {vm.VaoDaBarra}");
+            ShotJanela(janela, "aviso-barra-estreita", minima, 300);
+
+            janela.Close();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
+            try { Directory.Delete(home, true); } catch (Exception) { /* pasta temporária */ }
+        }
+    }
+
+    /// <summary>
+    /// A nota do GRepos no GNotas (09/12): o Painel no alto, na faixa da barra de ferramentas e com
+    /// folga em volta do texto, e embaixo dele o filtro e as ações numa linha só, sem o nome do app;
+    /// o rodapé da lista na mesma linha da barra de status, que perdeu a versão para o Sobre.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Linhas_da_lista_encontram_as_barras_ao_lado()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "grepos-linhas-" + Path.GetRandomFileName());
+        var repo = Path.Combine(home, "Financeiro");
+        Directory.CreateDirectory(repo);
+        var antes = Environment.GetEnvironmentVariable("GREPOS_HOME");
+        Environment.SetEnvironmentVariable("GREPOS_HOME", home);
+        try
+        {
+            await Task.Run(() => GitService.RunAsync(repo, new[] { "init", "-q", "-b", "main" }));
+            var ws = new Workspace();
+            ws.Repos.Add(new Repo { Id = "fin", Name = "Financeiro", Path = repo });
+            WorkspaceStore.Save(ws);
+
+            var janela = new MainWindow();
+            var vm = (MainViewModel)janela.DataContext!;
+            await vm.InitAsync();
+            ShotJanela(janela, "linhas-alinhadas-painel", 1200, 500);
+            await janela.Carga;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            double Topo(Control c) => c.TranslatePoint(new Point(0, 0), janela)!.Value.Y;
+            double Base(Control c) => Topo(c) + c.Bounds.Height;
+            double Meio(Control c) => Topo(c) + c.Bounds.Height / 2;
+            var rodapeDaLista = janela.FindControl<Border>("RodapeDaLista")!;
+            var barraDeStatus = janela.FindControl<Border>("BarraDeStatus")!;
+            var topoDaLista = janela.FindControl<Grid>("TopoDaLista")!;
+            var botaoDoPainel = janela.FindControl<Button>("BotaoDoPainel")!;
+
+            void ConfereLinhas(string quando)
+            {
+                // a primeira passada mostra a barra; a segunda a mede
+                ShotJanela(janela, "linhas-alinhadas-" + quando, 1200, 500);
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                ShotJanela(janela, "linhas-alinhadas-" + quando, 1200, 500);
+                Assert.Equal(Topo(barraDeStatus), Topo(rodapeDaLista), 1);
+
+                var caixa = janela.FindControl<TextBox>("CaixaFiltro")!;
+                var botoes = topoDaLista.Children.OfType<Button>().ToList();
+                Assert.Equal(3, botoes.Count);
+                foreach (var b in botoes)
+                    Assert.Equal(Meio(caixa), Meio(b), 1);
+
+                // o Painel em cima do filtro, com folga no realce: o texto não encosta nas bordas
+                Assert.True(Base(botaoDoPainel) <= Topo(caixa), $"Painel em {Base(botaoDoPainel)}, filtro em {Topo(caixa)}");
+                var texto = botaoDoPainel.GetVisualDescendants().OfType<StackPanel>().First();
+                Assert.True(Topo(texto) - Topo(botaoDoPainel) >= 3, $"folga de {Topo(texto) - Topo(botaoDoPainel):0.#}");
+                Assert.True(Base(botaoDoPainel) - Base(texto) >= 3, $"folga de {Base(botaoDoPainel) - Base(texto):0.#}");
+            }
+
+            ConfereLinhas("painel");
+
+            vm.SelecionarRepositorio("fin");
+            Assert.True(vm.HasSelection);
+            ConfereLinhas("repositorio");
+            // com o repositório aberto, o Painel fica na faixa da barra de ferramentas
+            var barra = janela.FindControl<Border>("Barra")!;
+            Assert.True(barra.Bounds.Height > 0);
+            Assert.Equal(Base(barra), Base(janela.FindControl<Panel>("EntradaDoPainel")!), 1);
+
+            // o clique no Painel solta o repositório e abre o painel geral
+            var centro = botaoDoPainel.TranslatePoint(new Point(botaoDoPainel.Bounds.Width / 2, botaoDoPainel.Bounds.Height / 2), janela)!.Value;
+            janela.MouseDown(centro, Avalonia.Input.MouseButton.Left);
+            janela.MouseUp(centro, Avalonia.Input.MouseButton.Left);
+            Assert.False(vm.HasSelection);
+            Assert.True(vm.PainelAtivo);
+            Assert.Null(janela.FindControl<ListBox>("TreeList")!.SelectedItem);
+            ShotJanela(janela, "linhas-alinhadas-painel-sob-o-cursor", 1200, 500);
+
+            // a versão e a data do build saíram do rodapé: ficam no Sobre das Configurações
+            Assert.DoesNotContain(barraDeStatus.GetVisualDescendants().OfType<TextBlock>(),
+                t => (t.Text ?? "").Contains("build") || (t.Text ?? "").Contains("versão"));
+            janela.Close();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
+            try { Directory.Delete(home, true); } catch (Exception) { /* pasta temporária */ }
+        }
+    }
+
     /// <summary>Pasta, subpasta e repositórios na árvore; os caminhos não existem, só o desenho interessa.</summary>
     [AvaloniaFact]
     public async Task Sidebar_com_subgrupos()
@@ -283,6 +446,17 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public void Busca_com_um_resultado_de_cada_tipo()
+    {
+        foreach (var (w, h, nome) in new[] { (900, 640, "busca"), (620, 420, "busca-minima") })
+        {
+            var janela = new BuscaWindow { DataContext = UiSmokeTests.BuscaPopulada() };
+            ShotJanela(janela, nome, w, h);
+            janela.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Pull_request_nas_abas_de_conversa_e_arquivos()
     {
         var conversa = new PullRequestsWindow { DataContext = UiSmokeTests.PullRequestsComAbas() };
@@ -302,6 +476,26 @@ public class ScreenshotTests
         var janela = new CompararWindow { DataContext = UiSmokeTests.CompararPopulado() };
         ShotJanela(janela, "comparar", 1180, 760);
         janela.Close();
+    }
+
+    /// <summary>EV18: a Esteira no tamanho com que abre e no mínimo, com o rodapé inteiro à vista.</summary>
+    [AvaloniaFact]
+    public void Esteira_no_tamanho_padrao_e_no_minimo()
+    {
+        foreach (var (w, h, nome) in new[] { (900, 640, "esteira"), (680, 420, "esteira-minima") })
+        {
+            var vm = UiSmokeTests.EsteiraPopulada();
+            try
+            {
+                var janela = new EsteiraWindow { DataContext = vm };
+                ShotJanela(janela, nome, w, h);
+                janela.Close();
+            }
+            finally
+            {
+                vm.Parar();
+            }
+        }
     }
 
     [AvaloniaFact]
@@ -350,9 +544,56 @@ public class ScreenshotTests
         var novo = new PullRequestsWindow { DataContext = vm };
         ShotJanela(novo, "pull-requests-novo", 940, 640);
         novo.Close();
+
+        // logo depois de criar: a faixa verde com o link, e o Mesclar sem destaque
+        var criado = UiSmokeTests.PullRequestsPopulado();
+        criado.Info = "Pull request #42 criado de imp/boleto para develop.";
+        criado.InfoUrl = "https://github.com/bmsoftsistemas/Financeiro/pull/42";
+        var depois = new PullRequestsWindow { DataContext = criado };
+        ShotJanela(depois, "pull-requests-criado", 940, 640);
+        depois.Close();
+
+        var confirmar = new ConfirmWindow("Mesclar pull request",
+            "Mesclar #42 \"fix(boleto): ocultar campo do boleto online\"\nfeat/boleto → develop\n\n" +
+            "Forma: Merge commit. Isso altera a branch develop no GitHub e não tem desfazer por aqui.",
+            aviso: PullRequestsViewModel.AvisoDeRevisao(0, 0));
+        ShotJanela(confirmar, "pull-requests-mesclar-sem-revisao", 420, 300);
+        confirmar.Close();
     }
 
-    /// <summary>Preferências na seção das notas: a versão escolhida e o que mudou nela.</summary>
+    /// <summary>
+    /// Cada seção das Configurações, no padrão das do GNotas (EV19), no escuro e no claro. O Sobre
+    /// aparece com uma versão nova achada: o botão verde de atualizar e o que a procura disse.
+    /// </summary>
+    [AvaloniaFact]
+    public void Configuracoes_em_cada_secao()
+    {
+        var app = Avalonia.Application.Current!;
+        var antes = app.RequestedThemeVariant;
+        try
+        {
+            foreach (var (tema, sufixo) in new[] { (Avalonia.Styling.ThemeVariant.Dark, ""), (Avalonia.Styling.ThemeVariant.Light, "-claro") })
+            {
+                app.RequestedThemeVariant = tema;
+                foreach (var secao in SettingsWindow.Secoes)
+                {
+                    var main = new MainViewModel(new FakeDialogs()) { VersaoDoApp = "1.0.0.68" };
+                    main.AtualizacaoTag = "1.0.0.69";
+                    main.SituacaoDaVersao = "Versão nova: 1.0.0.69.";
+                    var janela = new SettingsWindow(main) { SecaoAberta = secao };
+                    var nome = secao.ToLowerInvariant().Replace(' ', '-').Replace("ê", "e").Replace("õ", "o").Replace("ã", "a");
+                    ShotJanela(janela, "configuracoes-" + nome + sufixo, 800, 600);
+                    janela.Close();
+                }
+            }
+        }
+        finally
+        {
+            app.RequestedThemeVariant = antes;
+        }
+    }
+
+    /// <summary>Configurações na seção das notas: todas as versões, da mais nova para a mais antiga.</summary>
     [AvaloniaFact]
     public void Preferencias_na_secao_de_notas_da_versao()
     {
@@ -362,11 +603,11 @@ public class ScreenshotTests
         lista.SelectedIndex = lista.Items.Cast<string>().ToList().IndexOf("Notas da versão");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-        ShotJanela(janela, "preferencias-notas", 720, 560);
+        ShotJanela(janela, "preferencias-notas", 800, 600);
     }
 
     /// <summary>
-    /// Preferências com grupos: são as linhas de grupo, com botões encostados à direita,
+    /// Configurações com grupos: são as linhas de grupo, com botões encostados à direita,
     /// que denunciam a barra de rolagem passando por cima do conteúdo.
     /// </summary>
     [AvaloniaFact]
@@ -385,7 +626,7 @@ public class ScreenshotTests
             // duas contas: a lista de contas é o que a seção de autenticação desenha
             var contaAntes = GitService.CredentialUser;
             main.SetContas(new[] { "GFBmsoft", "bmsoftsistemas" }, "GFBmsoft");
-            try {             ShotJanela(new SettingsWindow(main), "preferencias", 720, 560); }
+            try {             ShotJanela(new SettingsWindow(main), "preferencias", 800, 600); }
             finally { GitService.CredentialUser = contaAntes; }
         }
         finally
@@ -448,14 +689,27 @@ public class ScreenshotTests
         var vm = new PainelViewModel("Todos os repositórios", "", cartoes, main);
         vm.Subtitulo = vm.Resumo;
 
-        // no painel geral cada grupo é uma seção, como o MainViewModel monta
+        // no painel geral cada grupo é uma seção, com os subgrupos dentro, como o MainViewModel monta
         vm.Secoes = new System.Collections.ObjectModel.ObservableCollection<SecaoPainelViewModel>
         {
             new()
             {
-                Titulo = "Manuais - BMSoft", Cor = "#DB4C9B", MostraTitulo = true,
-                Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel>(
-                    cartoes.Take(3)),
+                Titulo = "DBISAM", Cor = "#F0883E", MostraTitulo = true,
+                Subsecoes = new System.Collections.ObjectModel.ObservableCollection<SecaoPainelViewModel>
+                {
+                    new()
+                    {
+                        Titulo = "Componentes", Cor = "#F0883E", MostraTitulo = true,
+                        Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel>(
+                            cartoes.Take(3)),
+                    },
+                    new()
+                    {
+                        Titulo = "Projetos", Cor = "#F0883E", MostraTitulo = true, Recolhido = true,
+                        Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel>(
+                            cartoes.Skip(1).Take(2)),
+                    },
+                },
             },
             new()
             {
@@ -464,8 +718,22 @@ public class ScreenshotTests
                     cartoes.Skip(3)),
             },
         };
-        vm.Perfil = new PerfilViewModel("GFBmsoft", cartoes.Select(c => c.Repo).ToList())
+        // a contagem guardada traz as linguagens da faixa de quadros
+        var contagem = new ContagemDeLinhas
         {
+            Adicionadas = 46_835, Removidas = 9_770, Quando = "2026-10-01T12:00:00Z",
+            Linguagens = new System.Collections.Generic.Dictionary<string, long>
+            {
+                ["Pascal"] = 38_200, ["C#"] = 12_400, ["SQL"] = 2_100, ["Go"] = 900, ["PowerShell"] = 300,
+                ["Shell"] = 120, ["Lua"] = 60,
+            },
+        };
+        vm.Perfil = new PerfilViewModel("GFBmsoft", cartoes.Select(c => c.Repo).ToList(), contagem)
+        {
+            Resumo = new GRepos.Services.ResumoDeContribuicoes
+            {
+                Commits = 238, PullRequests = 2, Revisoes = 1, Issues = 1, Privadas = 911,
+            },
             Perfil = new GRepos.Services.Perfil
             {
                 Login = "GFBmsoft",
@@ -503,7 +771,25 @@ public class ScreenshotTests
         var raiz = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "..", ".."));
         vm.Perfil.Foto = new Avalonia.Media.Imaging.Bitmap(Path.Combine(raiz, "app", "Assets", "app.png"));
 
-        Shot(new PainelView(), vm, "painel", 1000, 560);
+        Shot(new PainelView(), vm, "painel", 1000, 760);
+        Shot(new PainelView(), vm, "painel-largo", 1500, 640);
+        Shot(new PainelView(), vm, "painel-estreito", 760, 900);
+
+        // a cor de destaque do clique direito do cartão
+        vm.Perfil.EscolherCorCommand.Execute("ambar");
+        Shot(new PainelView(), vm, "painel-ambar", 1500, 340);
+
+        // os retrô, parados no primeiro slide para a captura sair sempre igual
+        vm.Perfil.QuadrosAnimados = false;
+        vm.Perfil.EscolherEstiloCommand.Execute("pontos");
+        Shot(new PainelView(), vm, "painel-retro-pontos", 1600, 400);
+        vm.Perfil.EscolherCorCommand.Execute("roxo");
+        vm.Perfil.EscolherEstiloCommand.Execute("oled");
+        Shot(new PainelView(), vm, "painel-retro-oled", 1600, 400);
+        vm.Perfil.EscolherCorCommand.Execute("github");
+        vm.Perfil.EscolherEstiloCommand.Execute("flutuante");
+        Shot(new PainelView(), vm, "painel-retro-flutuante", 1600, 400);
+        Shot(new PainelView(), vm, "painel-retro-estreito", 900, 700);
     }
 
     /// <summary>Cartão do painel aberto, com a última execução e o passo a passo.</summary>
@@ -1002,18 +1288,18 @@ public class ScreenshotTests
         window.Measure(new Size(1000, 640));
         window.Arrange(new Rect(0, 0, 1000, 640));
 
-        // só os ícones da sidebar: são eles que a largura mínima precisa comportar.
-        // Contar os da janela inteira pegava junto o do rodapé, que é menor de propósito.
+        // só os ícones coloridos do topo da sidebar: são eles que a largura mínima precisa
+        // comportar. Preferências foi para o rodapé, numa linha só dela
         var sidebar = window.GetVisualDescendants().OfType<Border>()
             .First(b => b.Classes.Contains("panel"));
 
         var botoes = sidebar.GetVisualDescendants().OfType<Button>()
-            .Where(b => b.Classes.Contains("icon"))
+            .Where(b => b.Classes.Contains("redonda"))
             .ToList();
 
-        Assert.Equal(4, botoes.Count);
+        Assert.Equal(3, botoes.Count);
         foreach (var b in botoes)
-            Assert.True(b.Bounds.Width >= 28, $"ícone espremido: {b.Bounds.Width:F0}px");
+            Assert.True(b.Bounds.Width >= 26, $"ícone espremido: {b.Bounds.Width:F0}px");
 
         var dir = OutDir;
         if (dir is not null)

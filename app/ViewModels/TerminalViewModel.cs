@@ -81,8 +81,8 @@ public sealed partial class TerminalSessao : ObservableObject, IDisposable
             !OperatingSystem.IsWindows()
                 ? "Nenhum shell encontrado: a variável SHELL não aponta para um executável."
                 : string.IsNullOrWhiteSpace(configurado)
-                    ? "Git Bash não encontrado. Informe a pasta do Git em Preferências."
-                    : "bash.exe não encontrado em " + configurado.Trim() + ". Confira o caminho em Preferências.");
+                    ? "Git Bash não encontrado. Informe a pasta do Git em Configurações → Terminal."
+                    : "bash.exe não encontrado em " + configurado.Trim() + ". Confira o caminho em Configurações → Terminal.");
 
         _pty?.Dispose();
         Ligar(PseudoTerminal.Iniciar(bash, GitBash.ArgumentosDoShell, Pasta, _colunas, _linhas, Ambiente()));

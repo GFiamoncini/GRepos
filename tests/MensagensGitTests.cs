@@ -29,6 +29,87 @@ public class MensagensGitTests
     }
 
     [Fact]
+    public void Obter_em_todos_diz_onde_ha_o_que_puxar_e_onde_deu_erro()
+    {
+        var ok = ResultadoDoLote.Ok("obtido");
+        Assert.Equal(new Aviso("Obter concluído", "2 repositórios obtidos, nada novo para puxar."),
+            MensagensGit.ObtidoEmTodos(new[] { ("A", ok, (RepoStatus?)S()), ("B", ok, null) }));
+
+        Assert.Equal(new Aviso("Obter concluído", "1 repositório obtido; commits para puxar em A."),
+            MensagensGit.ObtidoEmTodos(new[] { ("A", ok, (RepoStatus?)S(behind: 2)) }));
+
+        var seis = Enumerable.Range(1, 6).Select(i => ($"R{i}", ok, (RepoStatus?)S(behind: 1))).ToArray();
+        Assert.Equal("6 repositórios obtidos; commits para puxar em R1, R2, R3, R4, R5 e mais 1.",
+            MensagensGit.ObtidoEmTodos(seis).Detalhe);
+
+        var semRede = ResultadoDoLote.Erro("fatal: unable to access 'x': Could not resolve host: github.com");
+        var umErro = MensagensGit.ObtidoEmTodos(new[] { ("A", ok, (RepoStatus?)S(behind: 1)), ("B", semRede, null) });
+        Assert.Equal("Obter concluído, 1 com erro", umErro.Titulo);
+        Assert.Equal("1 repositório obtido; commits para puxar em A. Erro em B: Sem conexão com o servidor. " +
+                     "Confira a internet ou a VPN e tente de novo.", umErro.Detalhe);
+
+        var doisErros = MensagensGit.ObtidoEmTodos(new[] { ("B", semRede, (RepoStatus?)null), ("C", semRede, null) });
+        Assert.StartsWith("0 repositórios obtidos, nada novo para puxar. Erro em B e C. B: Sem conexão", doisErros.Detalhe);
+    }
+
+    /// <summary>
+    /// Sessão do Windows sem o cofre de credenciais (02/12/2026): o aviso mostrava o inglês do
+    /// GCM, e o "could not read Username" que vem junto diria que o token está errado.
+    /// </summary>
+    [Fact]
+    public void Cofre_de_credenciais_indisponivel_diz_para_entrar_de_novo_no_windows()
+    {
+        const string gcm = "fatal: Unable to persist credentials with the 'wincredman' credential store.\n" +
+                           "See https://aka.ms/gcm/credstores for more information.\n" +
+                           "fatal: could not read Username for 'https://github.com': No such file or directory";
+
+        Assert.Equal(new Aviso("Não foi possível obter", MensagensGit.CofreIndisponivel), MensagensGit.Erro("obter", gcm));
+
+        var emTodos = MensagensGit.ObtidoEmTodos(new[] { ("A", ResultadoDoLote.Erro(gcm), (RepoStatus?)null) });
+        Assert.Equal("Obter concluído, 1 com erro", emTodos.Titulo);
+        Assert.Contains("Saia da conta do Windows", emTodos.Detalhe);
+    }
+
+    /// <summary>Sem token, a falta vale um minuto: o Windows que não entregou pode entregar depois.</summary>
+    [Fact]
+    public void Falta_de_token_vale_um_minuto_e_o_token_vale_sempre()
+    {
+        var agora = DateTime.UtcNow;
+        Assert.True(GitHubService.TokenAindaVale(("gho_x", agora.AddHours(-5), ""), agora));
+        Assert.True(GitHubService.TokenAindaVale((null, agora.AddSeconds(-30), "falhou"), agora));
+        Assert.False(GitHubService.TokenAindaVale((null, agora.AddSeconds(-61), "falhou"), agora));
+        Assert.False(GitHubService.TokenAindaVale(("", agora.AddMinutes(-2), ""), agora));
+    }
+
+    [Fact]
+    public void F5_tem_aviso_proprio_com_os_dois_lados()
+    {
+        const string t = "Alterações verificadas";
+        Assert.Equal(new Aviso(t, "develop está em dia com o remoto."), MensagensGit.Verificado(S()));
+        Assert.Equal(new Aviso(t, "Há 2 commits para puxar em develop."), MensagensGit.Verificado(S(behind: 2)));
+        Assert.Equal(new Aviso(t, "Há 1 commit para enviar em develop."), MensagensGit.Verificado(S(ahead: 1)));
+        Assert.Equal(new Aviso(t, "Há 3 commits para puxar e 1 commit para enviar em develop."),
+            MensagensGit.Verificado(S(ahead: 1, behind: 3)));
+        Assert.Contains("ainda não tem par no remoto", MensagensGit.Verificado(S("imp/x", upstream: null)).Detalhe);
+    }
+
+    /// <summary>
+    /// Par apagado no remoto: o Obter e o F5 diziam "em dia", e o Enviar que recria a branch
+    /// dizia "nada a enviar".
+    /// </summary>
+    [Fact]
+    public void Par_apagado_no_remoto_nao_e_estar_em_dia()
+    {
+        var semPar = S("feat/x", "origin/feat/x");
+        semPar.ParAusente = true;
+        const string esperado = "A branch feat/x está sem par: origin/feat/x não existe no remoto. Use Enviar para criá-la lá.";
+
+        Assert.Equal(new Aviso("Obter concluído", esperado), MensagensGit.Obtido(semPar));
+        Assert.Equal(new Aviso("Alterações verificadas", esperado), MensagensGit.Verificado(semPar));
+        Assert.Equal("Branch feat/x criada no remoto.", MensagensGit.Enviado(semPar, S("feat/x", "origin/feat/x")).Detalhe);
+    }
+
+    [Fact]
     public void Puxar_conta_os_commits_que_chegaram()
     {
         var chegaram = MensagensGit.Puxado(S(behind: 4, head: "aaa"), S(head: "bbb"));
@@ -137,6 +218,20 @@ public class AvisosTests
         main.Avisar("erro", "Não foi possível enviar", "Sem conexão.");
         Assert.Equal(("Red", "✕"), (main.StatusAccent, main.StatusIcone));
         Assert.True(main.StatusIsError);
+    }
+
+    [Fact]
+    public void Sem_repositorio_selecionado_o_aviso_fica_no_cartao_de_baixo()
+    {
+        var main = new MainViewModel(new FakeDialogs()) { VaoDaBarra = 600 };
+
+        main.Avisar("sucesso", "Clone concluído", "Financeiro");
+        Assert.False(main.AvisoNaBarra);
+        Assert.True(main.AvisoNoRodape);
+        Assert.Equal("Clone concluído\nFinanceiro", main.StatusCompleto);
+
+        main.DismissStatusCommand.Execute(null);
+        Assert.False(main.AvisoNoRodape);
     }
 
     [Fact]

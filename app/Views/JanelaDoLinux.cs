@@ -73,9 +73,25 @@ public static class JanelaDoLinux
     internal static double RaioDosCantos(WindowState estado, bool transparente) =>
         transparente && estado is not (WindowState.Maximized or WindowState.FullScreen) ? 15 : 0;
 
+    // as janelas que já somaram a barra ao mínimo: o template pode ser montado de novo
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, object> MinimoComBarra = new();
+
+    /// <summary>
+    /// A barra do sistema, no Windows, fica fora da área da janela; esta fica dentro. O mínimo de
+    /// cada tela foi medido lá, para o conteúdo: sem somar a barra, aqui sobravam 35 a menos e, no
+    /// tamanho mínimo, os campos encavalavam (foi a edição de Releases). Só o mínimo: o tamanho de
+    /// abertura pode ser o guardado, que já é medido com a barra.
+    /// </summary>
+    internal static void SomarBarraAoMinimo(Window janela)
+    {
+        if (janela.MinHeight > 0 && MinimoComBarra.TryAdd(janela, new object()))
+            janela.MinHeight += AlturaDaBarra + 1;
+    }
+
     private static Control Montar(Window janela, INameScope escopo)
     {
         var semBarra = janela.Classes.Contains(SemBarra);
+        if (!semBarra) SomarBarraAoMinimo(janela);
 
         // o que o template do Fluent faz com o conteúdo
         var conteudo = new ContentPresenter

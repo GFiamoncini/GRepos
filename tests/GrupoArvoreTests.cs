@@ -30,10 +30,11 @@ public class GrupoArvoreTests
     {
         var ordem = GrupoArvore.EmOrdem(Grupos);
 
-        Assert.Equal(new[] { "dbisam", "fiscal", "nfe", "financeiro", "mysql" }, ordem.Select(o => o.Grupo.Id));
-        Assert.Equal(new[] { 0, 1, 2, 1, 0 }, ordem.Select(o => o.Nivel));
-        Assert.Equal("DBISAM / FISCAL / NFE", ordem[2].Caminho);
-        Assert.Equal("      NFE", ordem[2].Recuado);
+        // irmãos em ordem alfabética, e não na ordem em que foram criados
+        Assert.Equal(new[] { "dbisam", "financeiro", "fiscal", "nfe", "mysql" }, ordem.Select(o => o.Grupo.Id));
+        Assert.Equal(new[] { 0, 1, 1, 2, 0 }, ordem.Select(o => o.Nivel));
+        Assert.Equal("DBISAM / FISCAL / NFE", ordem[3].Caminho);
+        Assert.Equal("      NFE", ordem[3].Recuado);
     }
 
     [Fact]
@@ -144,6 +145,29 @@ public class ArvoreComSubgruposTests
         .ToArray();
 
     [Fact]
+    public Task Grupos_pares_e_avulsos_ficam_em_ordem_alfabetica() => Com((main, d) =>
+    {
+        main.CreateGroup("Zeta", "#E07B00");
+        var alfa = main.CreateGroup("alfa", "#1F9D55");
+        foreach (var nome in new[] { "Zebra", "Notas MySQL", "Cadastros", "Notas", "Financeiro" })
+            main.AddRepository(@"C:\repos\" + nome, nome, alfa);
+        foreach (var r in main.Repos.Where(r => r.Name.StartsWith("Notas")))
+        {
+            r.PairKey = "Notas";
+            r.Role = r.Name == "Notas" ? "origem" : "destino";
+        }
+        main.RebuildTree();
+
+        // o par entra pelo título dele, no meio dos avulsos; grupos sem olhar maiúscula
+        Assert.Equal(new[]
+        {
+            "[alfa 5]", "Cadastros", "Financeiro", "Notas", "Notas MySQL", "Zebra",
+            "[Zeta 0]",
+        }, Linhas(main));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Arvore_desenha_subgrupo_dentro_do_grupo_com_recuo_e_contagem_do_ramo() => Com((main, d) =>
     {
         Montar(main);
@@ -194,9 +218,31 @@ public class ArvoreComSubgruposTests
         main.MostrarPainel(dbisam);
         Assert.Equal(3, main.Painel!.Cartoes.Count);
 
-        // uma seção por subgrupo, na ordem da árvore, com o caminho no título
-        Assert.Equal(new[] { "DBISAM", "DBISAM / Fiscal", "DBISAM / Fiscal / NFe" }, main.Painel.Secoes.Select(s => s.Titulo));
-        Assert.All(main.Painel.Secoes, s => Assert.True(s.MostraTitulo));
+        // uma seção por subgrupo, dentro da do pai, na ordem da árvore
+        var raiz = Assert.Single(main.Painel.Secoes);
+        Assert.Equal(new[] { "DBISAM", "Fiscal", "NFe" }, main.Painel.TodasAsSecoes.Select(s => s.Titulo));
+        Assert.All(main.Painel.TodasAsSecoes, s => Assert.True(s.MostraTitulo));
+        Assert.Equal("3", raiz.Contagem); // o pai conta o que está nas subpastas também
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Painel_geral_agrupa_por_pasta_e_subpasta_como_a_arvore() => Com((main, d) =>
+    {
+        var (dbisam, fiscal, nfe) = Montar(main);
+
+        main.MostrarPainel(null);
+
+        Assert.Equal(new[] { "DBISAM", "Sem grupo" }, main.Painel!.Secoes.Select(s => s.Titulo));
+        var fiscalSecao = Assert.Single(main.Painel.Secoes[0].Subsecoes);
+        Assert.Equal(fiscal, fiscalSecao.GrupoId);
+        Assert.Equal(nfe, Assert.Single(fiscalSecao.Subsecoes).GrupoId);
+        Assert.Equal(new[] { "Financeiro" }, main.Painel.Secoes[0].Cartoes.Select(c => c.Nome));
+
+        // recolher o pai pela árvore fecha a seção dele, e com ela as de dentro
+        main.ToggleGroupCommand.Execute(main.Tree.OfType<GroupNode>().Single(g => g.Id == dbisam));
+        Assert.True(main.Painel.Secoes[0].Recolhido);
+        Assert.False(main.Painel.Secoes[0].MostraCartoes);
         return Task.CompletedTask;
     });
 
@@ -321,7 +367,7 @@ public class ArvoreComSubgruposTests
     public Task Soltar_um_grupo_no_painel_o_leva_ao_nivel_principal() => Com((main, d) =>
     {
         var (_, _, nfe) = Montar(main);
-        var painel = main.Tree.OfType<PainelNode>().Single();
+        var painel = main.NoDoPainel!;
 
         Assert.True(main.Soltar(NoDoGrupo(main, "NFe"), painel));
         Assert.Null(main.Groups.Single(g => g.Id == nfe).ParentId);

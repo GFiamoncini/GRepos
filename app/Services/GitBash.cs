@@ -74,11 +74,11 @@ public static class GitBash
         var vazio = string.IsNullOrWhiteSpace(configurado);
         if (OperatingSystem.IsWindows())
             return vazio
-                ? "Git Bash não encontrado. Informe a pasta do Git em Preferências."
-                : "Git Bash não encontrado em " + configurado!.Trim() + ". Confira o caminho em Preferências.";
+                ? "Git Bash não encontrado. Informe a pasta do Git em Configurações → Terminal."
+                : "Git Bash não encontrado em " + configurado!.Trim() + ". Confira o caminho em Configurações → Terminal.";
         return vazio
-            ? "Nenhum emulador de terminal encontrado. Informe o comando em Preferências."
-            : "Terminal não encontrado: " + configurado!.Trim() + ". Confira o comando em Preferências.";
+            ? "Nenhum emulador de terminal encontrado. Informe o comando em Configurações → Terminal."
+            : "Terminal não encontrado: " + configurado!.Trim() + ". Confira o comando em Configurações → Terminal.";
     }
 
     /// <summary>

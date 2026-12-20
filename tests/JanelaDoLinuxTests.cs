@@ -255,6 +255,8 @@ public class JanelaDoLinuxTests
                     .Concat(Regex.Matches(texto, @"\\u([EeFf][0-9A-Fa-f]{3})|&#x([EeFf][0-9A-Fa-f]{3});")
                         .Select(m => Convert.ToUInt32(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, 16)));
             })
+            // os ícones da Segoe ficam na área de uso privado; o \uFEFF (o BOM, no log da esteira) não é ícone
+            .Where(c => c is >= 0xE000 and <= 0xF8FF)
             .Distinct()
             .ToList();
         Assert.NotEmpty(codigos);
@@ -276,8 +278,12 @@ public class JanelaDoLinuxTests
             var familia = Assert.IsType<FontFamily>(recurso);
             Assert.Contains("GRepos Glifos", familia.FamilyNames);
 
-            var adicionar = janela.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "");
-            Assert.Equal(familia, adicionar.FontFamily);
+            // os glifos soltos (o + da lista, as pílulas) e os botões só de ícone
+            var glifos = janela.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("glifo")).ToList();
+            Assert.Contains(glifos, t => t.Text == GRepos.Controls.Glifos.Adicionar);
+            Assert.All(glifos, t => Assert.Equal(familia, t.FontFamily));
+            Assert.All(janela.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("icon")),
+                b => Assert.Equal(familia, b.FontFamily));
         }
         finally
         {

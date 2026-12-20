@@ -20,6 +20,7 @@ public static class TestAppBuilder
     public static AppBuilder BuildAvaloniaApp() => AppBuilder
         .Configure<App>()
         .UseSkia()
+        .WithInterFont()
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }
 
@@ -57,8 +58,9 @@ public class UiSmokeTests
     public void Preferencias_monta_com_o_campo_do_git_bash()
     {
         var main = new MainViewModel(new FakeDialogs());
-        var janela = new SettingsWindow(main);
+        var janela = new SettingsWindow(main) { SecaoAberta = "Terminal" };
         janela.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         // o campo mostra o que o botão Terminal vai abrir, ou o aviso de que não achou (no
         // Linux, o emulador de terminal: a esteira não tem nenhum instalado)
@@ -77,7 +79,8 @@ public class UiSmokeTests
 
         var lista = janela.GetVisualDescendants().OfType<ListBox>().First();
         var secoes = lista.Items.Cast<string>().ToList();
-        Assert.Equal(new[] { "Aparência", "Geral", "Obter e puxar", "Terminal", "Diff externo", "Contas", "Aplicativo", "Notas da versão" }, secoes);
+        Assert.Equal(new[] { "Aparência", "Geral", "Obter e puxar", "Terminal", "Diff externo", "Contas", "Sobre", "Notas da versão" }, secoes);
+        Assert.Equal(SettingsWindow.Secoes, secoes);
 
         bool Visivel(string rotulo) => janela.GetVisualDescendants().OfType<TextBlock>()
             .Any(t => t.Text == rotulo && t.IsEffectivelyVisible);
@@ -88,7 +91,7 @@ public class UiSmokeTests
         lista.SelectedIndex = secoes.IndexOf("Contas");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.True(Visivel("Token de acesso pessoal"));
-        Assert.True(Visivel("CONTAS"));
+        Assert.True(Visivel("Gerenciador de credenciais"));
         Assert.False(Visivel("Tema"));
         janela.Close();
     }
@@ -101,10 +104,12 @@ public class UiSmokeTests
     /// credenciais de quem roda o teste.
     /// </summary>
     [AvaloniaFact]
-    public void Preferencias_nao_descartam_o_token_colado_ao_salvar()
+    public void Configuracoes_nao_descartam_o_token_colado_ao_salvar()
     {
-        var janela = new SettingsWindow(new MainViewModel(new FakeDialogs()));
+        // a página de cada seção é montada na primeira visita: a das Contas, para colar o token
+        var janela = new SettingsWindow(new MainViewModel(new FakeDialogs())) { SecaoAberta = "Contas" };
         janela.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         var caixas = janela.GetVisualDescendants().OfType<TextBox>().ToList();
         var token = caixas.First(t => t.PasswordChar == '●');
@@ -112,17 +117,89 @@ public class UiSmokeTests
         Assert.Matches("usuário no GitHub|conta a adicionar", usuario.Watermark ?? "");
         usuario.Text = "";
         token.Text = "ghp_FALSO";
-        Assert.False(token.IsEffectivelyVisible); // abriu na primeira seção, não na Contas
 
-        var salvar = janela.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Salvar");
+        // e o Salvar clicado de outra seção: a página das Contas sai da janela, guardada
+        bool NaTela(Control c) => TopLevel.GetTopLevel(c) == janela && c.IsEffectivelyVisible;
+        janela.SecaoAberta = "Aparência";
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(NaTela(token));
+
+        var salvar = janela.GetVisualDescendants().OfType<Button>().Single(b => TextoDo(b) == "Salvar");
         salvar.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         Assert.True(janela.IsVisible);
         Assert.Equal("ghp_FALSO", token.Text);
-        Assert.True(token.IsEffectivelyVisible); // levou à seção Contas, onde está o aviso
+        Assert.Equal("Contas", janela.SecaoAberta);
+        Assert.True(NaTela(token)); // levou à seção Contas, onde está o aviso
         Assert.Contains(janela.GetVisualDescendants().OfType<TextBlock>(),
             t => t.Text == "✕ Informe o usuário." && t.IsEffectivelyVisible);
+        janela.Close();
+    }
+
+    /// <summary>
+    /// Configurações no padrão das do GNotas (EV19): cada seção da lista com o glifo dela, e as
+    /// escolhas curtas (tema, densidade, árvore, aba) em botões lado a lado, não em caixa de seleção.
+    /// </summary>
+    [AvaloniaFact]
+    public void Configuracoes_tem_glifo_nas_secoes_e_opcoes_lado_a_lado()
+    {
+        var janela = new SettingsWindow(new MainViewModel(new FakeDialogs()));
+        janela.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var lista = janela.GetVisualDescendants().OfType<ListBox>().First();
+        var glifos = lista.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("glifo")).ToList();
+        Assert.Equal(SettingsWindow.Secoes.Length, glifos.Count);
+        Assert.All(glifos, g => Assert.False(string.IsNullOrEmpty(g.Text)));
+
+        Assert.Empty(janela.GetVisualDescendants().OfType<ComboBox>());
+        var tema = janela.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("modos"));
+        var botoes = tema.GetVisualDescendants().OfType<Button>().ToList();
+        Assert.Equal(new[] { "Escuro", "Claro" }, botoes.Select(b => b.Content as string));
+        Assert.Single(botoes, b => b.Classes.Contains("ativo"));
+
+        // escolher acende a escolhida e apaga a outra
+        var apagada = botoes.First(b => !b.Classes.Contains("ativo"));
+        apagada.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.True(apagada.Classes.Contains("ativo"));
+        Assert.Single(botoes, b => b.Classes.Contains("ativo"));
+        janela.Close();
+    }
+
+    /// <summary>
+    /// O Sobre das Configurações, como o do GTerm: a versão e um botão só, que procura e, achando
+    /// versão nova, vira o de atualizar (verde). Nada aqui vai à rede: a release é de mentira.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Sobre_procura_e_o_mesmo_botao_vira_o_de_atualizar()
+    {
+        var main = new MainViewModel(new FakeDialogs())
+        {
+            VersaoDoApp = "1.0.0.10",
+            ProcurarRelease = () => Task.FromResult<GRepos.Services.Release?>(new GRepos.Services.Release { Tag = "1.0.0.11" }),
+        };
+        var janela = new SettingsWindow(main) { SecaoAberta = "Sobre" };
+        janela.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Button Botao() => janela.GetVisualDescendants().OfType<Button>()
+            .First(b => b.Classes.Contains("pilula") && (b.Classes.Contains("azul") || b.Classes.Contains("verde"))
+                        && b.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("tualiza")));
+        string Rotulo() => string.Join(" ", Botao().GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+
+        Assert.Contains(janela.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "GRepos 1.0.0.10");
+        Assert.Contains("Procurar atualização", Rotulo());
+        Assert.True(Botao().Classes.Contains("azul"));
+
+        Botao().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Espera.Ate(() => main.TemAtualizacao);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Assert.Contains("Atualizar para 1.0.0.11", Rotulo());
+        Assert.True(Botao().Classes.Contains("verde"));
+        Assert.Equal("Versão nova: 1.0.0.11.", main.SituacaoDaVersao);
+        Assert.Contains(janela.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Versão nova: 1.0.0.11.");
         janela.Close();
     }
 
@@ -150,11 +227,11 @@ public class UiSmokeTests
         link.Text = "https://github.com/bmsoftsistemas-mysql/bmOS.git";
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Contains(janela.GetVisualDescendants().OfType<TextBox>(), t => t.Text == "bmOS");
-        Assert.Contains(janela.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Clonar");
+        Assert.Contains(janela.GetVisualDescendants().OfType<Button>(), b => TextoDo(b) == "Clonar");
 
         janela.GetVisualDescendants().OfType<RadioButton>().First().IsChecked = true;
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        Assert.Contains(janela.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Adicionar");
+        Assert.Contains(janela.GetVisualDescendants().OfType<Button>(), b => TextoDo(b) == "Adicionar");
         janela.Close();
     }
 
@@ -176,7 +253,7 @@ public class UiSmokeTests
             var campo = janela.GetVisualDescendants().OfType<TextBox>()
                 .First(t => t.Watermark?.ToString() == GRepos.Services.Plataforma.ExemploDePasta);
             campo.Text = pasta;
-            var adicionar = janela.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Adicionar");
+            var adicionar = janela.GetVisualDescendants().OfType<Button>().First(b => TextoDo(b) == "Adicionar");
             adicionar.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
             var aviso = janela.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "situacao");
@@ -189,7 +266,7 @@ public class UiSmokeTests
             Assert.True(aviso.IsVisible);
             Assert.Equal("Esta pasta não é um repositório git.", aviso.Text);
             Assert.False(janela.GetVisualDescendants().OfType<Button>()
-                .First(b => b.Content as string == "Confiar neste repositório").IsVisible);
+                .First(b => TextoDo(b) == "Confiar neste repositório").IsVisible);
             Assert.Equal(antes, main.Repos.Count);
             janela.Close();
         }
@@ -365,10 +442,108 @@ public class UiSmokeTests
         Assert.Contains("Cherry-pick na branch atual", itens);
         lista.ContextMenu.Close();
 
-        var resetar = view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Resetar para cá ▾");
+        var resetar = view.GetVisualDescendants().OfType<Button>().First(b => TextoDo(b) == "Resetar para cá ▾");
         resetar.Flyout!.ShowAt(resetar);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         resetar.Flyout.Hide();
+        window.Close();
+    }
+
+    /// <summary>Sem mensagem não há commit: o botão fica desligado, e mensagem só de espaços não conta.</summary>
+    [AvaloniaFact]
+    public void Commit_fica_desligado_sem_mensagem()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var vm = new ChangesViewModel(DemoRepo(), main, split: true);
+        vm.Staged.Add(new FileItemViewModel
+        {
+            Change = new FileChange { Path = "a.pas", Index = "M", Worktree = ".", Kind = ChangeKind.Tracked },
+        });
+
+        var view = new ChangesView { DataContext = vm };
+        var window = new Window { Width = 1200, Height = 800, Content = view };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var commit = view.GetVisualDescendants().OfType<Button>().First(b => TextoDo(b)?.StartsWith("Commit") == true);
+
+        // desligado também na cor: o botão continuava verde, só mais apagado, e parecia ligado
+        Avalonia.Media.Color Cor(string recurso) =>
+            commit.TryFindResource(recurso, commit.ActualThemeVariant, out var pincel)
+                ? ((Avalonia.Media.ISolidColorBrush)pincel!).Color
+                : throw new System.InvalidOperationException($"sem o recurso {recurso}");
+        Avalonia.Media.Color? Texto() =>
+            ((commit.Content as StackPanel)?.Children.OfType<TextBlock>().Last().Foreground as Avalonia.Media.ISolidColorBrush)?.Color;
+
+        Assert.False(commit.IsEffectivelyEnabled);
+        Assert.Equal(Cor("TextFaint"), Texto());
+        vm.CommitMessage = "   ";
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(commit.IsEffectivelyEnabled);
+        vm.CommitMessage = "fix: ajuste";
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(commit.IsEffectivelyEnabled);
+        Assert.Equal(Cor("Green"), Texto());
+
+        if (System.Environment.GetEnvironmentVariable("GREPOS_SHOTS") is { } pasta)
+        {
+            System.IO.Directory.CreateDirectory(pasta);
+            vm.CommitMessage = "";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            using var foto = window.CaptureRenderedFrame();
+            foto?.Save(System.IO.Path.Combine(pasta, "commit-sem-mensagem.png"));
+        }
+        window.Close();
+    }
+
+    /// <summary>
+    /// Preparar, Descartar e Remover tudo só ligam com algo a fazer. Com a lista vazia (ou só
+    /// conflito, que não se prepara nem se descarta daqui) ficavam acesos e não faziam nada.
+    /// </summary>
+    [AvaloniaFact]
+    public void Botoes_de_tudo_desligam_sem_arquivo()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var vm = new ChangesViewModel(DemoRepo(), main, split: true);
+        var view = new ChangesView { DataContext = vm };
+        var window = new Window { Width = 1200, Height = 800, Content = view };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        bool Ligado(string inicio)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            return view.GetVisualDescendants().OfType<Button>()
+                .First(b => TextoDo(b)?.StartsWith(inicio) == true).IsEffectivelyEnabled;
+        }
+
+        Assert.False(Ligado("Preparar tudo"));
+        Assert.False(Ligado("Descartar tudo"));
+        Assert.False(Ligado("Remover tudo"));
+
+        var conflito = new FileItemViewModel
+        {
+            Change = new FileChange { Path = "c.pas", Index = "U", Worktree = "U", Kind = ChangeKind.Conflict },
+        };
+        vm.Unstaged.Add(conflito);
+        Assert.False(Ligado("Preparar tudo"));
+        Assert.False(Ligado("Descartar tudo"));
+
+        vm.Unstaged.Add(new FileItemViewModel
+        {
+            Change = new FileChange { Path = "a.pas", Index = ".", Worktree = "M", Kind = ChangeKind.Tracked },
+        });
+        Assert.True(Ligado("Preparar tudo"));
+        Assert.True(Ligado("Descartar tudo"));
+
+        vm.Staged.Add(new FileItemViewModel
+        {
+            Change = new FileChange { Path = "b.pas", Index = "M", Worktree = ".", Kind = ChangeKind.Tracked },
+            Staged = true,
+        });
+        Assert.True(Ligado("Remover tudo"));
+
+        vm.Staged.Clear();
+        Assert.False(Ligado("Remover tudo"));
         window.Close();
     }
 
@@ -394,12 +569,53 @@ public class UiSmokeTests
 
         Assert.Equal("Preparar selecionados (2)", vm.PrepararRotulo);
         Assert.Equal("Descartar selecionados (2)", vm.DescartarRotulo);
-        Assert.Contains(view.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Preparar selecionados (2)");
+        Assert.Contains(view.GetVisualDescendants().OfType<Button>(), b => TextoDo(b) == "Preparar selecionados (2)");
 
-        var reverter = view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Reverter ▾");
+        var reverter = view.FindControl<Button>("Reverter")!;
         reverter.Flyout!.ShowAt(reverter);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         reverter.Flyout.Hide();
+        window.Close();
+    }
+
+    /// <summary>
+    /// A linha entre "Preparado" e "Alterações locais" se arrasta: puxada para baixo, a
+    /// lista de cima cresce e a de baixo encolhe; puxada demais, para no mínimo da de baixo.
+    /// </summary>
+    [AvaloniaFact]
+    public void ChangesView_divisor_entre_as_listas_redimensiona()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var vm = new ChangesViewModel(DemoRepo(), main, split: true);
+        var view = new ChangesView { DataContext = vm };
+        var window = new Window { Width = 1200, Height = 800, Content = view };
+        window.Show();
+        window.UpdateLayout();
+
+        var preparados = view.FindControl<ListBox>("ListaStaged")!;
+        var locais = view.FindControl<ListBox>("ListaUnstaged")!;
+        var (alturaDeCima, alturaDeBaixo) = (preparados.Bounds.Height, locais.Bounds.Height);
+
+        var divisor = view.GetVisualDescendants().OfType<GridSplitter>()
+            .Single(d => d.ResizeDirection == GridResizeDirection.Rows);
+        var alca = divisor.TranslatePoint(new Point(divisor.Bounds.Width / 2, divisor.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(alca, MouseButton.Left);
+        window.MouseMove(alca + new Point(0, 120));
+        window.MouseUp(alca + new Point(0, 120), MouseButton.Left);
+        window.UpdateLayout();
+
+        Assert.Equal(alturaDeCima + 120, preparados.Bounds.Height, 1);
+        Assert.Equal(alturaDeBaixo - 120, locais.Bounds.Height, 1);
+
+        // até o fim da tela: a lista de baixo fica no mínimo, com o cabeçalho inteiro
+        alca = divisor.TranslatePoint(new Point(divisor.Bounds.Width / 2, divisor.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(alca, MouseButton.Left);
+        window.MouseMove(alca + new Point(0, 2000));
+        window.MouseUp(alca + new Point(0, 2000), MouseButton.Left);
+        window.UpdateLayout();
+
+        var linhas = ((Grid)divisor.Parent!).RowDefinitions;
+        Assert.Equal(linhas[2].MinHeight, linhas[2].ActualHeight, 1);
         window.Close();
     }
 
@@ -423,7 +639,7 @@ public class UiSmokeTests
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         var botoes = view.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible)
-            .Select(b => b.Content as string).ToList();
+            .Select(TextoDo).ToList();
         Assert.Contains("Meu", botoes);
         Assert.Contains("Deles", botoes);
         Assert.Contains("Concluir merge", botoes);
@@ -456,7 +672,7 @@ public class UiSmokeTests
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
             Assert.Contains(view.GetVisualDescendants().OfType<Button>(),
-                b => b.Content as string == "Preparar 1 linha(s)" && b.IsEffectivelyVisible);
+                b => TextoDo(b) == "Preparar 1 linha(s)" && b.IsEffectivelyVisible);
             Assert.Contains(view.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("sel"));
             window.Close();
         }
@@ -591,8 +807,55 @@ public class UiSmokeTests
         var vm = new PainelViewModel("Módulos", "5 repositório(s)",
             new[] { limpo, sujo, semCi, consultando, comErro }, main);
 
-        // o cartão de perfil é outro template: precisa ser construído aqui também
-        vm.Perfil = new PerfilViewModel("GFBmsoft", new[] { limpo.Repo, sujo.Repo })
+        // pasta com subpastas: a lista de dentro reusa o modelo da seção, e só aparece
+        // erro de binding nele se as subseções estiverem populadas
+        vm.Secoes = new System.Collections.ObjectModel.ObservableCollection<SecaoPainelViewModel>
+        {
+            new()
+            {
+                Titulo = "DBISAM", MostraTitulo = true,
+                Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel> { limpo },
+                Subsecoes = new System.Collections.ObjectModel.ObservableCollection<SecaoPainelViewModel>
+                {
+                    new()
+                    {
+                        Titulo = "Componentes", MostraTitulo = true,
+                        Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel> { sujo, semCi },
+                    },
+                    new()
+                    {
+                        Titulo = "Projetos", MostraTitulo = true, Recolhido = true,
+                        Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel> { consultando },
+                    },
+                },
+            },
+            new()
+            {
+                Titulo = "Sem grupo", MostraTitulo = true,
+                Cartoes = new System.Collections.ObjectModel.ObservableCollection<CartaoRepoViewModel> { comErro },
+            },
+        };
+
+        // o cartão de perfil é outro template: precisa ser construído aqui também, com os
+        // quadros populados (legenda das linguagens e barras da semana são listas)
+        vm.Perfil = PerfilComQuadros(limpo.Repo, sujo.Repo);
+
+        Render(new PainelView(), vm);
+    }
+
+    private static PerfilViewModel PerfilComQuadros(params Repo[] repos)
+    {
+        var contagem = new ContagemDeLinhas
+        {
+            Adicionadas = 46_835, Removidas = 9_770, Quando = "2026-11-17T12:00:00Z",
+            Linguagens = new System.Collections.Generic.Dictionary<string, long>
+            {
+                ["Pascal"] = 31_000, ["C#"] = 12_400, ["SQL"] = 2_100, ["Go"] = 900, ["PowerShell"] = 300,
+                ["Shell"] = 120, ["Lua"] = 60,
+            },
+        };
+
+        return new PerfilViewModel("GFBmsoft", repos, contagem)
         {
             Perfil = new GRepos.Services.Perfil
             {
@@ -602,10 +865,196 @@ public class UiSmokeTests
             },
             Dias = DiasDeTeste(),
             TotalContribuicoes = 321,
+            Resumo = new GRepos.Services.ResumoDeContribuicoes
+            {
+                Commits = 238, PullRequests = 2, Revisoes = 1, Issues = 1, Privadas = 911,
+            },
         };
-        vm.Perfil.LinhasContadas = true;
+    }
 
-        Render(new PainelView(), vm);
+    /// <summary>
+    /// O clique direito do cartão de perfil troca a cor de destaque dos quadros: a marcada no
+    /// menu acompanha a escolha, e as barras do ritmo, o anel e o ano das sequências mudam juntos.
+    /// </summary>
+    [AvaloniaFact]
+    public void Cor_de_destaque_sai_do_clique_direito_do_cartao()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var cartao = new CartaoRepoViewModel(
+            new Repo { Id = "r1", Name = "Financeiro" }, new RepoStatus { Branch = "main" }, "#DB4C9B", main);
+        var vm = new PainelViewModel("Todos os repositórios", "1 repositório(s)", new[] { cartao }, main)
+        {
+            Perfil = PerfilComQuadros(cartao.Repo),
+        };
+
+        var janela = new Window { Width = 1200, Height = 900, Content = new PainelView { DataContext = vm } };
+        janela.Show();
+        janela.UpdateLayout();
+
+        var comMenu = janela.GetVisualDescendants().OfType<Border>().Single(b =>
+            b.ContextMenu?.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Cor de destaque dos quadros")) == true);
+        comMenu.ContextMenu!.Open(comMenu);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var pai = comMenu.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Cor de destaque dos quadros"));
+        Assert.Equal("Cor de destaque dos quadros", pai.Header);
+        var opcoes = pai.Items.OfType<MenuItem>().ToList();
+        Assert.Equal(7, opcoes.Count);
+        Assert.Equal(new[] { "github" }, opcoes.Where(o => o.IsChecked).Select(o => o.CommandParameter));
+
+        var roxo = opcoes.Single(o => (string?)o.CommandParameter == "roxo");
+        roxo.Command!.Execute(roxo.CommandParameter);
+        comMenu.ContextMenu.Close();
+        janela.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new[] { "roxo" }, opcoes.Where(o => o.IsChecked).Select(o => o.CommandParameter));
+
+        var esperado = ((Avalonia.Media.ISolidColorBrush)ResourceBrushConverter.Resolve("Purple")!).Color;
+        Avalonia.Media.Color CorDe(Avalonia.Media.IBrush? b) => ((Avalonia.Media.ISolidColorBrush)b!).Color;
+
+        var barras = janela.GetVisualDescendants().OfType<Border>()
+            .Where(b => b.Width == 12 && b.CornerRadius.TopLeft == 3).ToList();
+        Assert.Equal(7, barras.Count);
+        Assert.All(barras, b => Assert.Equal(esperado, CorDe(b.Background)));
+        Assert.Equal(esperado, CorDe(janela.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Arc>().Single().Stroke));
+        Assert.Equal(esperado, CorDe(janela.GetVisualDescendants().OfType<GRepos.Controls.BarrasDoAno>().Single().Destaque));
+        Assert.Equal(esperado, CorDe(janela.GetVisualDescendants().OfType<GRepos.Controls.GradeContribuicoes>().Single().Destaque));
+
+        janela.Close();
+    }
+
+    /// <summary>
+    /// "Estilo dos quadros", no mesmo clique direito: no retrô os quatro quadros viram displays de
+    /// LEDs na proporção 150 × 73 e os clássicos somem; de volta ao clássico, o contrário.
+    /// </summary>
+    [AvaloniaFact]
+    public void Estilo_retro_troca_os_quadros_pelos_displays()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var cartao = new CartaoRepoViewModel(
+            new Repo { Id = "r1", Name = "Financeiro" }, new RepoStatus { Branch = "main" }, "#DB4C9B", main);
+        var vm = new PainelViewModel("Todos os repositórios", "1 repositório(s)", new[] { cartao }, main)
+        {
+            Perfil = PerfilComQuadros(cartao.Repo),
+        };
+        vm.Perfil!.QuadrosAnimados = false;
+
+        var janela = new Window { Width = 1600, Height = 900, Content = new PainelView { DataContext = vm } };
+        janela.Show();
+        janela.UpdateLayout();
+
+        var comMenu = janela.GetVisualDescendants().OfType<Border>().Single(b =>
+            b.ContextMenu?.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Estilo dos quadros")) == true);
+        comMenu.ContextMenu!.Open(comMenu);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var estilos = comMenu.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Estilo dos quadros"))
+            .Items.OfType<MenuItem>().ToList();
+        Assert.Equal(new object?[] { "classico", "pontos", "flutuante", "oled" }, estilos.Select(e => e.CommandParameter));
+        Assert.Equal(new object?[] { "classico" }, estilos.Where(e => e.IsChecked).Select(e => e.CommandParameter));
+
+        var leds = janela.GetVisualDescendants().OfType<GRepos.Controls.PainelDeLeds>().ToList();
+        Assert.Equal(4, leds.Count);
+        Assert.All(leds, l => Assert.False(l.IsEffectivelyVisible));
+
+        var oled = estilos.Single(e => (string?)e.CommandParameter == "oled");
+        oled.Command!.Execute(oled.CommandParameter);
+        comMenu.ContextMenu.Close();
+        janela.UpdateLayout();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new object?[] { "oled" }, estilos.Where(e => e.IsChecked).Select(e => e.CommandParameter));
+        Assert.All(leds, l =>
+        {
+            Assert.True(l.IsEffectivelyVisible);
+            Assert.NotNull(l.Display);
+            Assert.Equal("oled", l.Estilo);
+            Assert.InRange(l.Bounds.Width, 320, 450);
+            // na proporção do display, com a folga do arredondamento do layout em pixel inteiro
+            Assert.True(System.Math.Abs(l.Bounds.Width * 73 / 150 - l.Bounds.Height) <= 1,
+                $"display com {l.Bounds.Width} × {l.Bounds.Height}");
+        });
+        Assert.False(janela.GetVisualDescendants().OfType<GRepos.Controls.BarraDeLinguagens>().Single().IsEffectivelyVisible);
+        Assert.False(janela.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Arc>().Single().IsEffectivelyVisible);
+
+        // desenha de verdade nos três estilos, sem exceção no Render
+        foreach (var estilo in new[] { "oled", "pontos", "flutuante" })
+        {
+            vm.Perfil.EscolherEstiloCommand.Execute(estilo);
+            janela.UpdateLayout();
+            Assert.NotNull(janela.CaptureRenderedFrame());
+        }
+
+        // e com o relógio andando: as entradas e o anel se redesenham sem erro
+        vm.Perfil.QuadrosAnimados = true;
+        Assert.All(leds, l => Assert.NotNull(l.Tempo));
+        for (var i = 0; i < 8; i++)
+        {
+            System.Threading.Thread.Sleep(60);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.NotNull(janela.CaptureRenderedFrame());
+        }
+
+        janela.Close();
+        Assert.All(leds, l => Assert.Null(l.Tempo)); // fora da tela, o relógio para
+    }
+
+    /// <summary>
+    /// A faixa de quadros do cartão de perfil (no desenho do github-cool-readme): os quatro numa
+    /// fileira em janela larga, dois a dois na estreita, nunca três e um sozinho embaixo.
+    /// </summary>
+    [AvaloniaFact]
+    public void Quadros_do_perfil_ficam_em_fileiras_fechadas()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var cartao = new CartaoRepoViewModel(
+            new Repo { Id = "r1", Name = "Financeiro" }, new RepoStatus { Branch = "main" }, "#DB4C9B", main);
+        var vm = new PainelViewModel("Todos os repositórios", "1 repositório(s)", new[] { cartao }, main)
+        {
+            Perfil = PerfilComQuadros(cartao.Repo),
+        };
+
+        foreach (var (largura, fileiras) in new[] { (1200, 1), (820, 2) })
+        {
+            var janela = new Window { Width = largura, Height = 900, Content = new PainelView { DataContext = vm } };
+            janela.Show();
+            janela.UpdateLayout();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            var grade = janela.GetVisualDescendants().OfType<GRepos.Controls.GradeCartoes>()
+                .First(g => g.SemSobra);
+            var quadros = grade.Children.Where(c => c.IsVisible).ToList();
+
+            Assert.Equal(4, quadros.Count);
+            Assert.Equal(fileiras, quadros.Select(q => q.Bounds.Y).Distinct().Count());
+            // nenhum quadro espremido abaixo do que o conteúdo pede, nem encavalado no vizinho
+            var coluna = GRepos.Controls.GradeCartoes.DividirSemSobra(
+                grade.Bounds.Width, grade.LarguraMinima, grade.Espaco, quadros.Count).Largura;
+            foreach (var fileira in quadros.GroupBy(q => q.Bounds.Y))
+            {
+                var emOrdem = fileira.OrderBy(q => q.Bounds.X).ToList();
+                for (var i = 1; i < emOrdem.Count; i++)
+                    Assert.True(emOrdem[i - 1].Bounds.Right <= emOrdem[i].Bounds.X, $"quadros encavalados a {largura} px");
+            }
+            foreach (var q in quadros)
+            {
+                q.Measure(Size.Infinity); // a largura que o conteúdo pede, sem aperto
+                Assert.True(q.DesiredSize.Width <= coluna + 0.5,
+                    $"quadro pede {q.DesiredSize.Width} px e a coluna tem {coluna} px a {largura} px");
+            }
+
+            // as listas foram de fato construídas
+            var textos = janela.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+            Assert.Contains("Pascal", textos);
+            Assert.Contains("Outras", textos);
+            Assert.Contains("sáb", textos);
+            Assert.Contains("911", textos);
+            Assert.True(janela.GetVisualDescendants().OfType<GRepos.Controls.BarraDeLinguagens>().Single().Bounds.Width > 100);
+            Assert.True(janela.GetVisualDescendants().OfType<GRepos.Controls.BarrasDoAno>().Single().Bounds.Width > 100);
+
+            janela.Close();
+        }
     }
 
     private static System.Collections.Generic.List<GRepos.Services.DiaContribuicao> DiasDeTeste()
@@ -694,6 +1143,13 @@ public class UiSmokeTests
 
         var vm = new PainelViewModel("Módulos", "", new[] { aberto, semCi }, main);
 
+        // "esperando por você" com as três colunas: uma com mais do que cabe, uma vazia
+        var esperando = new PendenciasViewModel("GFBmsoft");
+        GRepos.Services.Pendencia P(int n) => new() { Numero = n, Titulo = "Item " + n, Repo = "GFBmsoft/GRepos", EhPr = true };
+        esperando.Aplicar(System.Linq.Enumerable.Range(1, 8).Select(P), new[] { P(20) }, System.Array.Empty<GRepos.Services.Pendencia>());
+        vm.Esperando = esperando;
+        Assert.True(esperando.Colunas[0].TemResto);
+
         Assert.True(esteira.PodeCancelar);       // rodando: Parar disponível
         Assert.False(esteira.PodeReexecutar);    // e Reexecutar não
 
@@ -751,6 +1207,88 @@ public class UiSmokeTests
         window.Close();
     }
 
+    /// <summary>
+    /// O cartão fechado não monta a parte de baixo (esteira, caixa de workflow e os botões):
+    /// escondida com IsVisible ela era construída em todos, e com sessenta repositórios isso
+    /// prendia a tela por segundos ao abrir o app. Abrir monta; fechar desmonta.
+    /// </summary>
+    [AvaloniaFact]
+    public void Cartao_fechado_nao_monta_a_parte_aberta()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var cartoes = Enumerable.Range(1, 3).Select(i => new CartaoRepoViewModel(
+            new Repo { Id = "r" + i, Name = "Repo " + i }, new RepoStatus { Branch = "main" }, "#4F8CFF", main)
+        { CiSituacao = "nenhum" }).ToList();
+
+        var vm = new PainelViewModel("Todos", "", cartoes, main);
+        var window = new Window { Width = 1000, Height = 700, Content = new PainelView { DataContext = vm } };
+        window.Show();
+        window.UpdateLayout();
+
+        int BotoesAbrir() => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == "Abrir repositório");
+
+        Assert.Equal(0, BotoesAbrir());
+
+        cartoes[1].Expandido = true;
+        window.UpdateLayout();
+        Assert.Equal(1, BotoesAbrir());
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.Text == "Este repositório não tem esteira (GitHub Actions)." && t.IsEffectivelyVisible);
+
+        cartoes[1].Expandido = false;
+        window.UpdateLayout();
+        Assert.Equal(0, BotoesAbrir());
+
+        // desmontar não pode apagar a escolha da caixa de workflow: o SelectedItem é de mão
+        // dupla, e a caixa saindo da tela gravava nulo de volta, e o Executar perdia o alvo
+        var esteira = new EsteiraViewModel("", "main", "", "Repo 1", visiveis: 1, somenteBranch: true);
+        var build = new GRepos.Services.GitHubService.Workflow { Id = 7, Nome = "build" };
+        esteira.Workflows = new System.Collections.ObjectModel.ObservableCollection<GRepos.Services.GitHubService.Workflow>
+            { new() { Id = 6, Nome = "release" }, build };
+        esteira.WorkflowEscolhido = build;
+        cartoes[0].CiSituacao = "sucesso";
+        cartoes[0].Esteira = esteira;
+
+        cartoes[0].Expandido = true;
+        window.UpdateLayout();
+        Assert.Same(build, window.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem);
+
+        cartoes[0].Expandido = false;
+        window.UpdateLayout();
+        Assert.Same(build, esteira.WorkflowEscolhido);
+
+        cartoes[0].Expandido = true;
+        window.UpdateLayout();
+        Assert.Same(build, window.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem);
+
+        window.Close();
+    }
+
+    /// <summary>O Obter do painel fica cinza enquanto outro Obter roda, como o da barra da árvore.</summary>
+    [AvaloniaFact]
+    public void Obter_do_painel_fica_cinza_durante_outro_obter()
+    {
+        var main = new MainViewModel(new FakeDialogs());
+        var cartoes = Enumerable.Range(1, 2).Select(i => new CartaoRepoViewModel(
+            new Repo { Id = "r" + i, Name = "Repo " + i }, new RepoStatus { Branch = "main" }, "#4F8CFF", main)
+        { CiSituacao = "nenhum" }).ToList();
+        var vm = new PainelViewModel("Módulos", "", cartoes, main);
+
+        var window = new Window { Width = 1000, Height = 700, DataContext = main, Content = new PainelView { DataContext = vm } };
+        window.Show();
+        window.UpdateLayout();
+
+        var obter = window.GetVisualDescendants().OfType<Button>().Single(b => b.Command == vm.ObterCommand);
+        Assert.True(obter.IsEnabled);
+
+        main.Scanning = true;
+        Assert.False(obter.IsEnabled);
+
+        main.Scanning = false;
+        Assert.True(obter.IsEnabled);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void PainelView_monta_vazio()
     {
@@ -797,22 +1335,28 @@ public class UiSmokeTests
         Render(view, new object());
     }
 
-    [AvaloniaFact]
-    public void EsteiraWindow_monta_com_execucoes_e_passos()
-    {
-        var vm = new EsteiraViewModel("bmsoft/financeiro", "main", "GFBmsoft", "Financeiro");
+    /// <summary>O texto de um botão, com ou sem glifo ao lado.</summary>
+    internal static string? TextoDo(Button b) =>
+        b.Content as string ?? (b.Content as StackPanel)?.Children.OfType<TextBlock>().LastOrDefault()?.Text;
 
-        // cartões e passos populados: é o que constrói os ItemTemplates de verdade
-        vm.Execucoes.Add(new CiExecucaoViewModel
+    internal static EsteiraViewModel EsteiraPopulada()
+    {
+        // sem slug nada vai à API: nem a escolha do cartão nem a consulta periódica
+        var vm = new EsteiraViewModel("", "main", "GFBmsoft", "Financeiro") { Subtitulo = "bmsoft/financeiro" };
+
+        // cartões e passos populados: é o que constrói os ItemTemplates de verdade. A lista
+        // entra pelo mesmo caminho do carregamento (30 da API, 6 na tela), como na EV18
+        var execucoes = System.Linq.Enumerable.Range(0, 30).Select(i => new GRepos.Services.CiExecucao
         {
-            Execucao = new GRepos.Services.CiExecucao
-            {
-                Id = 1, Numero = 42, Situacao = "falha", Workflow = "build",
-                Titulo = "Fix missing files", Branch = "main", Autor = "GFBmsoft",
-                Url = "https://github.com/x/y/actions/runs/1",
-                Criada = System.DateTime.UtcNow.AddMinutes(-12),
-            },
-        });
+            Id = 30 - i, Numero = 113 - i, Situacao = i == 0 ? "falha" : "sucesso", Workflow = "build",
+            Titulo = i % 2 == 0 ? "fix: Seta da bandeja do Windows achada pelo nome do processo" : "Fix missing files",
+            Branch = i % 2 == 0 ? "1.0.0.57" : "main", Autor = "GFBmsoft",
+            Url = "https://github.com/x/y/actions/runs/1",
+            Criada = System.DateTime.UtcNow.AddMinutes(-12 - 60 * i),
+        }).ToList();
+        EsteiraTests.Alimentar(vm, execucoes);
+        Assert.Same(vm.Execucoes[0], vm.Selecionada);
+
         vm.Jobs.Add(new CiJobViewModel
         {
             Job = new GRepos.Services.CiJob { Nome = "build", Situacao = "falha" },
@@ -824,11 +1368,47 @@ public class UiSmokeTests
             },
         });
 
-        var window = new EsteiraWindow { DataContext = vm, Width = 900, Height = 640 };
-        window.Show();
-        window.Measure(new Size(900, 640));
-        window.Arrange(new Rect(0, 0, 900, 640));
-        window.Close();
+        // log do passo aberto e artefatos: os templates novos também precisam montar
+        var quebrado = vm.Jobs[0].Etapas[1];
+        quebrado.LogAberto = true;
+        quebrado.MostrarLog(new GRepos.Services.LogDoPasso
+        {
+            Texto = "$ dotnet test\n✕ Process completed with exit code 1.", Erros = { "Process completed with exit code 1." },
+        });
+        vm.Artefatos = new System.Collections.ObjectModel.ObservableCollection<ArtefatoViewModel>
+        {
+            new() { Artefato = new GRepos.Services.Artefato { Id = 7, Nome = "GRepos-standalone", Tamanho = 96_615_044 } },
+            new() { Artefato = new GRepos.Services.Artefato { Id = 8, Nome = "antigo", Expirado = true } },
+        };
+        Assert.True(vm.TemArtefatos);
+
+        // o texto do ritmo só aparece com a consulta periódica ligada, e é ele que faltava
+        // caber no rodapé (EV18). IniciarAsync também busca os workflows na API: aqui o
+        // timer é ligado direto, e sem slug o ciclo dele não consulta nada
+        var timer = (Avalonia.Threading.DispatcherTimer)typeof(EsteiraViewModel)
+            .GetField("_timer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(vm)!;
+        timer.Start();
+        Assert.NotEmpty(vm.RitmoTexto);
+        return vm;
+    }
+
+    [AvaloniaFact]
+    public void EsteiraWindow_monta_com_execucoes_e_passos()
+    {
+        var vm = EsteiraPopulada();
+        try
+        {
+            var window = new EsteiraWindow { DataContext = vm, Width = 900, Height = 640 };
+            window.Show();
+            window.Measure(new Size(900, 640));
+            window.Arrange(new Rect(0, 0, 900, 640));
+            window.Close();
+        }
+        finally
+        {
+            vm.Parar();
+        }
     }
 
     /// <summary>
@@ -876,7 +1456,7 @@ public class UiSmokeTests
         // a moldura de destino é só um estado do nó: liga e a linha é redesenhada sem erro
         var destino = vm.Tree.OfType<GroupNode>().Single(g => g.Name == "DBISAM");
         destino.AlvoDeSoltar = true;
-        vm.Tree.OfType<PainelNode>().Single().AlvoDeSoltar = true;
+        vm.NoDoPainel!.AlvoDeSoltar = true;
         window.Measure(new Size(900, 600));
         window.Arrange(new Rect(0, 0, 900, 600));
 
@@ -911,6 +1491,32 @@ public class UiSmokeTests
         hex.Text = "#D93F3F";
         Assert.Equal("#D93F3F", seletor.Cor);
         Assert.Equal("#D93F3F", bolinhas.Single(b => b.BorderThickness.Top > 0).Tag);
+
+        janela.Close();
+    }
+
+    /// <summary>
+    /// A bolinha da cor continua na cor dela com o mouse em cima. O hover da pílula pinta o
+    /// fundo com o contorno, e o contorno da bolinha é branco: ela ficava branca.
+    /// </summary>
+    [AvaloniaFact]
+    public void Bolinha_da_cor_nao_muda_com_o_mouse_em_cima()
+    {
+        var janela = new GroupWindow("Editar grupo", "Fiscal", "#1F9D55");
+        janela.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var bolinha = janela.GetVisualDescendants().OfType<Button>().First(b => b.Tag is string c && c != "#1F9D55");
+        Assert.Contains("amostra", bolinha.Classes);
+        var fundo = bolinha.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+        Avalonia.Media.Color? Cor() => (fundo.Background as Avalonia.Media.ISolidColorBrush)?.Color;
+        var cor = Avalonia.Media.Color.Parse((string)bolinha.Tag!);
+        Assert.Equal(cor, Cor());
+
+        janela.MouseMove(bolinha.TranslatePoint(new Point(14, 14), janela)!.Value);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(bolinha.IsPointerOver);
+        Assert.Equal(cor, Cor());
 
         janela.Close();
     }
@@ -972,6 +1578,11 @@ public class UiSmokeTests
         window.Arrange(new Rect(0, 0, 1080, 700));
         Assert.True(meu.Editando);
 
+        vm.Pessoas.MontarEditor(new[] { "GFBmsoft" }, new[] { new GRepos.Services.Marco(1, "1.1") });
+        window.Measure(new Size(1080, 700));
+        window.Arrange(new Rect(0, 0, 1080, 700));
+        Assert.True(vm.Pessoas.Editando);
+
         vm.MontarFormEtiquetas(new[] { "bug" });
         vm.NovaCommand.Execute(null);
         window.Measure(new Size(1080, 700));
@@ -981,6 +1592,80 @@ public class UiSmokeTests
         window.Close();
     }
 
+
+
+    [AvaloniaFact]
+    public void PublicarRepoWindow_monta_com_donos_e_aviso_de_nome()
+    {
+        var vm = new PublicarRepoViewModel(@"C:\repos\Notas Fiscais", "GFBmsoft");
+        vm.Donos.Add("BMSoft");
+        vm.Nome = "nome inválido";
+
+        var window = new PublicarRepoWindow { DataContext = vm };
+        window.Show();
+        window.Measure(new Size(480, 500));
+        window.Arrange(new Rect(0, 0, 480, 500));
+        Assert.True(vm.TemAvisoDoNome);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void SegredosWindow_monta_com_as_duas_listas_e_o_formulario()
+    {
+        var vm = new SegredosViewModel("GFBmsoft/GRepos", "GFBmsoft", "GRepos");
+        vm.Aplicar(
+            new[] { new GRepos.Services.ItemDeActions { Nome = "DEPLOY_TOKEN", Atualizado = System.DateTime.UtcNow } },
+            new[] { new GRepos.Services.ItemDeActions { Nome = "AMBIENTE", Valor = "producao" } });
+
+        var window = new SegredosWindow { DataContext = vm, Width = 900, Height = 600 };
+        window.Show();
+        vm.NovaVariavelCommand.Execute(null);
+        vm.FormNome = "nome com espaço";
+        window.Measure(new Size(900, 600));
+        window.Arrange(new Rect(0, 0, 900, 600));
+        Assert.True(vm.Editando);
+        Assert.True(vm.TemProblemaNoNome);
+        window.Close();
+    }
+    [AvaloniaFact]
+    public void ReleasesWindow_monta_com_lista_arquivos_e_formulario()
+    {
+        var vm = new ReleasesViewModel("GFBmsoft/GRepos", "GFBmsoft", "GRepos");
+        vm.Aplicar(new[]
+        {
+            new GRepos.Services.Release
+            {
+                Id = 2, Tag = "1.0.0.47", Nome = "GRepos 1.0.0.47", Rascunho = true, Notas = "## Novidades\n- log da esteira",
+                Arquivos = { new GRepos.Services.ReleaseAsset { Id = 20, Nome = "GRepos-1.0.0.47.exe", Tamanho = 29_000_000 } },
+            },
+            new GRepos.Services.Release { Id = 1, Tag = "1.0.0.46", PreRelease = true, Publicada = System.DateTime.UtcNow },
+        });
+
+        var window = new ReleasesWindow { DataContext = vm, Width = 1040, Height = 680 };
+        window.Show();
+        window.Measure(new Size(1040, 680));
+        window.Arrange(new Rect(0, 0, 1040, 680));
+        Assert.True(vm.MostraDetalhe);
+        Assert.True(vm.PodePublicar);
+
+        // o formulário com um arquivo na lista de envio: template que só existe nele
+        var arquivo = System.IO.Path.GetTempFileName();
+        try
+        {
+            vm.EditarReleaseCommand.Execute(null);
+            vm.AcrescentarArquivos(new[] { arquivo, arquivo });
+            window.Measure(new Size(1040, 680));
+            window.Arrange(new Rect(0, 0, 1040, 680));
+            Assert.True(vm.Editando);
+            Assert.Single(vm.FormArquivos);
+        }
+        finally
+        {
+            System.IO.File.Delete(arquivo);
+        }
+
+        window.Close();
+    }
     /// <summary>As três abas do PR têm templates próprios: cada uma precisa ser montada.</summary>
     [AvaloniaFact]
     public void PullRequestsWindow_monta_as_abas_de_conversa_commits_e_arquivos()
@@ -1169,6 +1854,52 @@ public class UiSmokeTests
         Assert.Equal("Pull requests…", vm.Escolhido!.Titulo);
     }
 
+    /// <summary>Um resultado de cada tipo; a resposta é pronta, então a busca termina na hora.</summary>
+    internal static BuscaViewModel BuscaPopulada()
+    {
+        var lista = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            ["bmsoft/Financeiro"] = "fin",
+        };
+        var agora = System.DateTime.UtcNow;
+        var vm = new BuscaViewModel("GFBmsoft", Task.FromResult<System.Collections.Generic.IReadOnlyDictionary<string, string>>(lista))
+        {
+            Consultar = (_, _) => Task.FromResult(new GRepos.Services.PaginaDaBusca(120, new[]
+            {
+                new GRepos.Services.ResultadoDaBusca { Repo = "bmsoft/Financeiro", Titulo = "Units/Boleto.pas", Trecho = "Juros := Valor * Taxa;", Url = "u1" },
+                new GRepos.Services.ResultadoDaBusca { Repo = "bmsoft/Financeiro", Titulo = "Boleto online", Referencia = "97703ab", Autor = "GFBmsoft", Quando = agora.AddDays(-2) },
+                new GRepos.Services.ResultadoDaBusca { Repo = "outra/Notas", Titulo = "Remessa com juros errados", Referencia = "#12", Estado = "aberta", Autor = "colega", Quando = agora.AddHours(-5) },
+                new GRepos.Services.ResultadoDaBusca { Repo = "outra/Notas", Titulo = "Corrige juros", Referencia = "#13", Estado = "mesclado", Autor = "colega" },
+            })),
+        };
+        _ = vm.CarregarAsync();
+        vm.Texto = "juros";
+        vm.BuscarCommand.Execute(null);
+        return vm;
+    }
+
+    [AvaloniaFact]
+    public void BuscaWindow_monta_com_resultados_e_o_enter_da_caixa_busca()
+    {
+        var vm = BuscaPopulada();
+        var chamadas = 0;
+        var consultar = vm.Consultar;
+        vm.Consultar = (q, t) => { chamadas++; return consultar(q, t); };
+
+        var window = new BuscaWindow(vm);
+        window.Show();
+        window.Measure(new Size(900, 640));
+        window.Arrange(new Rect(0, 0, 900, 640));
+
+        Assert.Equal(4, vm.Resultados.Count);
+        Assert.True(vm.TemMais);
+        Assert.True(vm.SelecionadoNaLista);
+
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        Assert.Equal(1, chamadas);
+        window.Close();
+    }
+
     internal static ConflitoViewModel ConflitoPopulado()
     {
         var vm = new ConflitoViewModel("", "Units/Boleto.pas");
@@ -1257,6 +1988,14 @@ public class UiSmokeTests
         Assert.True(vm.MostraDetalhe);
         Assert.True(vm.PodeMesclar);
 
+        // editor de responsáveis, revisores e marco aberto: o template das pessoas também monta
+        vm.Pessoas.Mostrar(42, new[] { "GFBmsoft" }, new[] { "ana" }, new GRepos.Services.Marco(3, "1.1"));
+        vm.Pessoas.MontarEditor(new[] { "GFBmsoft", "bia" }, new[] { new GRepos.Services.Marco(3, "1.1") });
+        window.Measure(new Size(940, 640));
+        window.Arrange(new Rect(0, 0, 940, 640));
+        Assert.Equal(3, vm.Pessoas.Pessoas.Count);
+        Assert.True(vm.PodeTrazer is false); // sem a pasta do repositório não há o que trazer
+
         // o formulário de PR novo usa outros controles: precisa ser montado também
         vm.NovoCommand.Execute(null);
         window.Measure(new Size(940, 640));
@@ -1264,6 +2003,80 @@ public class UiSmokeTests
         Assert.True(vm.Criando);
 
         window.Close();
+    }
+
+    /// <summary>
+    /// Depois de criar, a janela diz que criou e oferece abrir no GitHub; o Mesclar fica sem
+    /// destaque. Antes ela só passava para o detalhe, com o Mesclar em negrito como próximo
+    /// passo, e um PR foi mesclado 16 s depois de criado, sem revisão.
+    /// </summary>
+    [AvaloniaFact]
+    public void PR_criado_avisa_e_o_Mesclar_nao_e_o_destaque()
+    {
+        var vm = PullRequestsPopulado();
+        var window = new PullRequestsWindow { DataContext = vm, Width = 940, Height = 640 };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var mesclar = window.GetVisualDescendants().OfType<Button>().Single(b => b.Command == vm.MesclarCommand);
+        Assert.DoesNotContain("primary", mesclar.Classes);
+        Assert.Contains("roxo", mesclar.Classes);
+
+        var abrir = window.GetVisualDescendants().OfType<Button>().Single(b => b.Command == vm.AbrirInfoNoGitHubCommand);
+        Assert.False(abrir.IsEffectivelyVisible);
+        vm.Info = "Pull request #43 criado de imp/boleto para develop.";
+        vm.InfoUrl = "https://github.com/bmsoftsistemas/Financeiro/pull/43";
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(abrir.IsEffectivelyVisible);
+
+        // a faixa limpa leva o endereço junto: a próxima mensagem não herda o link
+        vm.Info = "";
+        Assert.Equal("", vm.InfoUrl);
+        vm.Info = "O repositório está agora na branch imp/boleto.";
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(abrir.IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [Fact]
+    public void Revisoes_contam_pela_ultima_de_cada_pessoa()
+    {
+        const string json = """
+            [
+              { "user": { "login": "ana" }, "state": "APPROVED" },
+              { "user": { "login": "ana" }, "state": "CHANGES_REQUESTED" },
+              { "user": { "login": "bia" }, "state": "APPROVED" },
+              { "user": { "login": "caio" }, "state": "COMMENTED", "body": "boa" },
+              { "user": { "login": "davi" }, "state": "APPROVED" },
+              { "user": { "login": "davi" }, "state": "DISMISSED" }
+            ]
+            """;
+        Assert.Equal((1, 1), GRepos.Services.GitHubService.SituacaoDasRevisoes(json));
+        Assert.Equal((0, 0), GRepos.Services.GitHubService.SituacaoDasRevisoes("[]"));
+
+        Assert.Contains("ainda não tem revisão aprovada", PullRequestsViewModel.AvisoDeRevisao(0, 0));
+        Assert.Contains("um pedido de mudanças", PullRequestsViewModel.AvisoDeRevisao(1, 1));
+        Assert.Contains("2 pedidos de mudanças", PullRequestsViewModel.AvisoDeRevisao(0, 2));
+        Assert.Equal("", PullRequestsViewModel.AvisoDeRevisao(1, 0));
+    }
+
+    /// <summary>O aviso da confirmação vem em faixa amarela, acima do texto; sem aviso, a janela de sempre.</summary>
+    [AvaloniaFact]
+    public void Confirmacao_com_aviso_mostra_a_faixa_amarela()
+    {
+        var comAviso = new ConfirmWindow("Mesclar pull request", "Mesclar #42?", aviso: PullRequestsViewModel.AvisoDeRevisao(0, 0));
+        comAviso.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var faixa = comAviso.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "AvisoDaConfirmacao");
+        Assert.True(faixa.IsEffectivelyVisible);
+        Assert.Contains(faixa.GetVisualDescendants().OfType<TextBlock>(), t => t.Text!.Contains("revisão aprovada"));
+        comAviso.Close();
+
+        var semAviso = new ConfirmWindow("Mesclar pull request", "Mesclar #42?");
+        semAviso.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.DoesNotContain(semAviso.GetVisualDescendants().OfType<Border>(), b => b.Name == "AvisoDaConfirmacao");
+        semAviso.Close();
     }
 
     [AvaloniaFact]

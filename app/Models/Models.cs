@@ -60,6 +60,18 @@ public sealed class Settings
     /// <summary>Quantas execuções a esteira mostra antes de recolher o resto.</summary>
     public int EsteirasVisiveis { get; set; } = 6;
 
+    /// <summary>
+    /// Cor de destaque dos quadros do cartão de perfil (id de <c>CoresDeDestaque</c>), escolhida
+    /// no clique direito do cartão.
+    /// </summary>
+    public string CorDosQuadros { get; set; } = "github";
+
+    /// <summary>
+    /// Clássico ou um dos retrô (id de <c>EstilosDosQuadros</c>: pontos, flutuante, oled), também
+    /// no clique direito do cartão.
+    /// </summary>
+    public string EstiloDosQuadros { get; set; } = "classico";
+
     /// <summary>Largura da sidebar em pixels, como o usuário deixou o divisor.</summary>
     public double SidebarWidth { get; set; } = 280;
 
@@ -144,6 +156,12 @@ public sealed class ContagemDeLinhas
 
     /// <summary>Quando foi contado (ISO, UTC) — o cartão mostra a data junto do número.</summary>
     public string Quando { get; set; } = "";
+
+    /// <summary>
+    /// Linhas mexidas por linguagem, na mesma contagem. Vazio na contagem de versões
+    /// anteriores: o quadro de linguagens pede para contar de novo.
+    /// </summary>
+    public Dictionary<string, long> Linguagens { get; set; } = new();
 }
 
 public sealed class Workspace
@@ -166,6 +184,34 @@ public sealed class RepoStatus
     public int Stashes { get; set; }
     public string Head { get; set; } = "";
     public string? Error { get; set; }
+
+    /// <summary>
+    /// Ordem da leitura (maior é mais nova). Varredura, recarga da aba e Obter leem em
+    /// paralelo, e a que começou antes pode voltar por último; zero é status montado à mão.
+    /// </summary>
+    public long Leitura { get; set; }
+
+    /// <summary>
+    /// A branch aponta para um par que não existe no remoto: apagado lá (o pull request
+    /// mesclado com "apagar a branch", podado pelo Obter) ou remoto ainda vazio. O git traz o
+    /// "branch.upstream" sem o "branch.ab", e sem esta marca a branch parecia em dia, com 0
+    /// à frente e 0 atrás: o Enviar ficava desligado.
+    /// </summary>
+    public bool ParAusente { get; set; }
+
+    /// <summary>
+    /// O par existe no remoto. É isto, e não o Upstream preenchido, que decide o que depende
+    /// de haver uma branch lá: comparar, puxar, voltar ao remoto.
+    /// </summary>
+    [JsonIgnore]
+    public bool TemPar => !string.IsNullOrEmpty(Upstream) && !ParAusente;
+
+    /// <summary>
+    /// Há o que enviar: commit à frente do remoto, ou branch que não existe lá (o envio a
+    /// cria). HEAD solto não tem branch para onde enviar.
+    /// </summary>
+    public bool TemOQueEnviar =>
+        Branch.Length > 0 && Branch != "(detached)" && Error is null && (Ahead > 0 || !TemPar);
 
     /// <summary>
     /// Arquivos distintos com alteração pendente. Os contadores acima somam situações

@@ -152,6 +152,34 @@ public class LoteTests
         }
     }
 
+    /// <summary>
+    /// Branch com o par apagado no remoto: o lote não a recria (voltariam de uma vez as
+    /// branches já mescladas e apagadas) e diz por que pulou, em vez de "nada a enviar".
+    /// </summary>
+    [Fact]
+    public async Task Par_apagado_no_remoto_e_pulado_com_o_motivo()
+    {
+        var (raiz, _, meu) = await Cenario("a");
+        try
+        {
+            await Git(meu, "checkout", "-qb", "feat/pix");
+            await Commit(meu, "pix.txt", "pix");
+            await Git(meu, "push", "-q", "-u", "origin", "feat/pix");
+            await Git(Path.Combine(raiz, "remoto.git"), "branch", "-qD", "feat/pix");
+            await Git(meu, "fetch", "-q", "--prune");
+
+            var enviar = await Lote.ExecutarAsync(meu, OperacaoEmLote.Enviar);
+            Assert.Equal(("pulado", "o par da branch não existe no remoto"), (enviar.Situacao, enviar.Mensagem));
+
+            var puxar = await Lote.ExecutarAsync(meu, OperacaoEmLote.Puxar);
+            Assert.Equal(("pulado", "a branch não tem par no remoto"), (puxar.Situacao, puxar.Mensagem));
+        }
+        finally
+        {
+            Limpar(Path.GetDirectoryName(raiz)!);
+        }
+    }
+
     [Fact]
     public async Task Pasta_que_nao_e_repositorio_vira_erro_na_linha_e_nao_excecao()
     {
@@ -229,6 +257,121 @@ public class LoteTests
         {
             Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
             Limpar(raiz);
+        }
+    }
+
+    /// <summary>
+    /// O botão da barra da árvore: antes ele só relia o disco, e o commit novo no remoto não
+    /// aparecia até alguém obter repositório por repositório.
+    /// </summary>
+    [Fact]
+    public async Task Obter_em_todos_traz_o_remoto_de_cada_um_e_o_erro_de_um_nao_para_os_outros()
+    {
+        var (raiz, colega, meu) = await Cenario("a");
+        var home = Path.Combine(raiz, "home");
+        var antes = Environment.GetEnvironmentVariable("GREPOS_HOME");
+        Environment.SetEnvironmentVariable("GREPOS_HOME", home);
+        try
+        {
+            var quebrado = Path.Combine(raiz, "quebrado"); // pasta que não é repositório
+            Directory.CreateDirectory(quebrado);
+
+            var main = new MainViewModel(new FakeDialogs());
+            main.AddRepository(meu, "Meu", null);
+            main.AddRepository(quebrado, "Quebrado", null);
+            await main.RefreshAllAsync();
+
+            await Commit(colega, "novo.txt", "do colega");
+            await Git(colega, "push", "-q");
+
+            await main.ObterTodosCommand.ExecuteAsync(null);
+
+            var no = main.Tree.OfType<RepoNode>().Single(n => n.Repo.Name == "Meu");
+            Assert.Equal(1, no.Status!.Behind);
+            Assert.False(main.Scanning);
+            Assert.Equal("erro", main.StatusTipo);
+            Assert.Equal("Obter concluído, 1 com erro", main.StatusTitulo);
+            Assert.StartsWith("1 repositório obtido; commits para puxar em Meu. Erro em Quebrado:", main.StatusMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
+            Limpar(Path.GetDirectoryName(raiz)!);
+        }
+    }
+
+    /// <summary>O Obter do grupo (menu do grupo e painel dele) só vai à rede nos repositórios do grupo.</summary>
+    [Fact]
+    public async Task Obter_no_grupo_so_traz_o_remoto_dos_repositorios_do_grupo()
+    {
+        var (raiz, colega, meu) = await Cenario("a");
+        var fora = Path.Combine(raiz, "fora");
+        await Git(raiz, "clone", "-q", Path.Combine(raiz, "remoto.git"), fora);
+        var home = Path.Combine(raiz, "home");
+        var antes = Environment.GetEnvironmentVariable("GREPOS_HOME");
+        Environment.SetEnvironmentVariable("GREPOS_HOME", home);
+        try
+        {
+            var main = new MainViewModel(new FakeDialogs());
+            var grupo = main.CreateGroup("Módulos");
+            main.AddRepository(meu, "Meu", grupo);
+            main.AddRepository(fora, "Fora", null);
+            await main.RefreshAllAsync();
+
+            await Commit(colega, "novo.txt", "do colega");
+            await Git(colega, "push", "-q");
+
+            await main.ObterEmAsync(main.ReposDoGrupo(grupo));
+
+            Assert.Equal(1, main.Tree.OfType<RepoNode>().Single(n => n.Repo.Name == "Meu").Status!.Behind);
+            Assert.Equal(0, main.Tree.OfType<RepoNode>().Single(n => n.Repo.Name == "Fora").Status!.Behind);
+            Assert.Equal("Obter concluído", main.StatusTitulo);
+            Assert.Equal("1 repositório obtido; commits para puxar em Meu.", main.StatusMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
+            Limpar(Path.GetDirectoryName(raiz)!);
+        }
+    }
+
+    /// <summary>A paleta (Ctrl+P) tem o Obter de cada grupo, e o tira enquanto outro Obter roda.</summary>
+    [Fact]
+    public async Task Paleta_tem_o_Obter_do_grupo()
+    {
+        var (raiz, colega, meu) = await Cenario("a");
+        var outro = Path.Combine(raiz, "outro");
+        await Git(raiz, "clone", "-q", Path.Combine(raiz, "remoto.git"), outro);
+        var home = Path.Combine(raiz, "home");
+        var antes = Environment.GetEnvironmentVariable("GREPOS_HOME");
+        Environment.SetEnvironmentVariable("GREPOS_HOME", home);
+        try
+        {
+            var main = new MainViewModel(new FakeDialogs());
+            var grupo = main.CreateGroup("Módulos");
+            main.AddRepository(meu, "Meu", grupo);
+            main.AddRepository(outro, "Outro", grupo);
+            await main.RefreshAllAsync();
+
+            await Commit(colega, "novo.txt", "do colega");
+            await Git(colega, "push", "-q");
+
+            main.Scanning = true;
+            Assert.DoesNotContain(main.ItensDaPaleta(), i => i.Titulo == "Obter em Módulos");
+            main.Scanning = false;
+
+            var item = main.ItensDaPaleta().Single(i => i.Titulo == "Obter em Módulos");
+            Assert.Equal("fetch no remoto de 2 repositórios", item.Detalhe);
+            await item.Executar();
+
+            Assert.Equal(1, main.Tree.OfType<RepoNode>().Single(n => n.Repo.Name == "Meu").Status!.Behind);
+            Assert.Equal(1, main.Tree.OfType<RepoNode>().Single(n => n.Repo.Name == "Outro").Status!.Behind);
+            Assert.Equal("Obter concluído", main.StatusTitulo);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GREPOS_HOME", antes);
+            Limpar(Path.GetDirectoryName(raiz)!);
         }
     }
 

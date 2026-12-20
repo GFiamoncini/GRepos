@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GRepos.Models;
@@ -46,7 +47,12 @@ public sealed partial class CartaoRepoViewModel : ObservableObject
     public string Nome => Repo.Name;
     public string Caminho => Repo.Path;
 
-    public string Branch => Status?.Branch is { Length: > 0 } b ? b : "—";
+    public string Branch => Status is null
+        ? BranchLida ?? "—"
+        : Status.Branch is { Length: > 0 } b ? b : "—";
+
+    /// <summary>Branch lida do HEAD, enquanto o status não chega (como na árvore).</summary>
+    public string? BranchLida { get; init; }
     public bool TemErro => Status?.Error is { Length: > 0 };
     public string Erro => Status?.Error ?? "";
 
@@ -186,6 +192,12 @@ public sealed partial class CartaoRepoViewModel : ObservableObject
     [ObservableProperty] private EsteiraViewModel? _esteira;
     private string _branchDaEsteira = "";
 
+    /// <summary>
+    /// O próprio cartão quando aberto, nulo quando fechado: é o conteúdo da parte de baixo
+    /// do cartão, que assim só é montada ao abrir (ver o PainelView).
+    /// </summary>
+    public CartaoRepoViewModel? Aberto => Expandido ? this : null;
+
     public string Seta => Expandido ? "" : "";
 
     public bool MostraEsteira => Expandido && Esteira is not null;
@@ -196,7 +208,7 @@ public sealed partial class CartaoRepoViewModel : ObservableObject
 
     partial void OnExpandidoChanged(bool value)
     {
-        foreach (var p in new[] { nameof(Seta), nameof(MostraEsteira),
+        foreach (var p in new[] { nameof(Seta), nameof(Aberto), nameof(MostraEsteira),
                                   nameof(MostraSemEsteira), nameof(MostraConsultando) })
             OnPropertyChanged(p);
 
@@ -292,7 +304,22 @@ public sealed partial class SecaoPainelViewModel : ObservableObject
 
     public ObservableCollection<CartaoRepoViewModel> Cartoes { get; init; } = new();
 
-    public string Contagem => Cartoes.Count.ToString();
+    /// <summary>Subgrupos, dentro da seção do pai — a mesma pasta e subpasta da árvore.</summary>
+    public ObservableCollection<SecaoPainelViewModel> Subsecoes { get; init; } = new();
+
+    public bool TemSubsecoes => Subsecoes.Count > 0;
+
+    /// <summary>A seção e as de dentro, em ordem de árvore.</summary>
+    public IEnumerable<SecaoPainelViewModel> ComSubsecoes =>
+        Subsecoes.SelectMany(s => s.ComSubsecoes).Prepend(this);
+
+    /// <summary>Os repositórios da seção e de todas as subseções.</summary>
+    public IEnumerable<CartaoRepoViewModel> TodosOsCartoes => ComSubsecoes.SelectMany(s => s.Cartoes);
+
+    /// <summary>Sob um título, o conteúdo entra recuado, como um nível a mais na árvore.</summary>
+    public Thickness RecuoDoCorpo => MostraTitulo ? new Thickness(16, 0, 0, 0) : default;
+
+    public string Contagem => TodosOsCartoes.Count().ToString();
 
     /// <summary>
     /// Seção fechada, como o grupo recolhido na árvore — e sincronizada com ela. Só o
@@ -311,10 +338,11 @@ public sealed partial class SecaoPainelViewModel : ObservableObject
         get
         {
             var partes = new List<string>();
-            var sujos = Cartoes.Count(c => c.MostraSujo || c.MostraConflito);
-            var enviar = Cartoes.Count(c => c.MostraAhead);
-            var receber = Cartoes.Count(c => c.MostraBehind);
-            var quebrados = Cartoes.Count(c => c.CiSituacao == "falha");
+            var cartoes = TodosOsCartoes.ToList();
+            var sujos = cartoes.Count(c => c.MostraSujo || c.MostraConflito);
+            var enviar = cartoes.Count(c => c.MostraAhead);
+            var receber = cartoes.Count(c => c.MostraBehind);
+            var quebrados = cartoes.Count(c => c.CiSituacao == "falha");
 
             if (sujos > 0) partes.Add($"{sujos} com alterações");
             if (enviar > 0) partes.Add($"{enviar} a enviar");
@@ -337,7 +365,7 @@ public sealed partial class SecaoPainelViewModel : ObservableObject
 
         // cartão aberto dentro de seção fechada continuaria consultando a esteira à toa
         if (value)
-            foreach (var c in Cartoes) c.Expandido = false;
+            foreach (var c in TodosOsCartoes) c.Expandido = false;
     }
 
     /// <summary>Status ou esteira mudaram: o resumo da seção fechada acompanha.</summary>
@@ -398,10 +426,21 @@ public sealed partial class PainelViewModel : ObservableObject
 
     partial void OnPerfilChanged(PerfilViewModel? value) => OnPropertyChanged(nameof(TemPerfil));
 
+    /// <summary>"Esperando por você" — também só no painel geral, da conta do perfil.</summary>
+    [ObservableProperty] private PendenciasViewModel? _esperando;
+
+    public bool TemEsperando => Esperando is not null;
+
+    partial void OnEsperandoChanged(PendenciasViewModel? value) => OnPropertyChanged(nameof(TemEsperando));
+
     public bool Vazio => Cartoes.Count == 0;
 
     /// <summary>Com um repositório só não há lote: valem os botões dele.</summary>
     public bool PodeLote => _main is not null && Cartoes.Count > 1;
+
+    /// <summary>O Obter de todos, só nos repositórios deste painel (o do grupo, quando é de um).</summary>
+    [RelayCommand]
+    private Task Obter() => _main?.ObterEmAsync(Cartoes.Select(c => c.Repo).ToList()) ?? Task.CompletedTask;
 
     /// <summary>A mesma operação em todos os repositórios deste painel.</summary>
     [RelayCommand]
@@ -441,18 +480,37 @@ public sealed partial class PainelViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Quantos cartões consultam o GitHub ao mesmo tempo, cada um com a esteira e os PRs
+    /// juntos. A resposta leva meio segundo do outro lado, quase nada de processador aqui.
+    /// </summary>
+    internal const int EsteirasSimultaneas = 10;
+
+    /// <summary>
     /// Consulta a esteira de cada repositório em paralelo. Falha de um não atrapalha os
     /// outros, e quem não tem Actions termina como "sem esteira", não como erro.
     /// </summary>
-    public async Task CarregarEsteirasAsync()
+    /// <param name="antes">
+    /// O que cada cartão espera antes de consultar (o status do repositório, na abertura do
+    /// app); falso deixa o cartão de fora. A espera fica fora da fila, para quem ainda não
+    /// pode consultar não ocupar a vaga de quem já pode.
+    /// </param>
+    /// <param name="remoto">
+    /// Como ler a URL do remoto; sem ele, o git direto. Na abertura o painel passa a fila do
+    /// git da varredura, para os dois não somarem processos disputando a máquina.
+    /// </param>
+    public async Task CarregarEsteirasAsync(Func<CartaoRepoViewModel, Task<bool>>? antes = null,
+        Func<Repo, Task<string>>? remoto = null)
     {
+        remoto ??= r => GitService.RemoteUrlAsync(r.Path);
+
         // em fila curta: cem repositórios de uma vez eram cem processos do git e cem
         // consultas à API no mesmo instante, e a tela ficava presa esperando por eles
-        using var vagas = new System.Threading.SemaphoreSlim(6);
+        using var vagas = new System.Threading.SemaphoreSlim(EsteirasSimultaneas);
         await Task.WhenAll(Cartoes.Select(async cartao =>
         {
+            if (antes is not null && !await antes(cartao)) return;
             await vagas.WaitAsync();
-            try { await CarregarEsteiraAsync(cartao); }
+            try { await CarregarEsteiraAsync(cartao, remoto); }
             finally { vagas.Release(); }
         }));
         OnPropertyChanged(nameof(Resumo));
@@ -461,14 +519,17 @@ public sealed partial class PainelViewModel : ObservableObject
 
     public void AtualizarPendencias()
     {
-        foreach (var s in Secoes) s.AtualizarPendencias();
+        foreach (var s in TodasAsSecoes) s.AtualizarPendencias();
     }
 
-    private static async Task CarregarEsteiraAsync(CartaoRepoViewModel cartao)
+    /// <summary>Seções de todos os níveis, em ordem de árvore.</summary>
+    public IEnumerable<SecaoPainelViewModel> TodasAsSecoes => Secoes.SelectMany(s => s.ComSubsecoes);
+
+    private static async Task CarregarEsteiraAsync(CartaoRepoViewModel cartao, Func<Repo, Task<string>> lerRemoto)
     {
         try
         {
-            var remoto = await GitService.RemoteUrlAsync(cartao.Repo.Path);
+            var remoto = await lerRemoto(cartao.Repo);
             var slug = GitHubService.Slug(remoto);
             if (slug is null)
             {
@@ -478,21 +539,34 @@ public sealed partial class PainelViewModel : ObservableObject
 
             cartao.Slug = slug;
             cartao.Usuario = GitHubService.ContaDoRepositorio(cartao.Repo.Conta, remoto);
-
-            var run = await GitHubService.UltimaExecucaoAsync(
-                slug, cartao.Status?.Branch ?? "", cartao.Usuario);
-
-            cartao.CiDetalhe = run.Detalhe;
-            cartao.CiWorkflow = run.Workflow;
-            cartao.CiUrl = run.Url;
-            cartao.CiSituacao = run.Situacao; // por último: é ele que reavisa a tela
-
-            await CarregarPrsAsync(cartao);
         }
         catch (Exception)
         {
             cartao.CiSituacao = "nenhum";
             cartao.PrConsultado = true;
+            return;
+        }
+
+        // esteira e PRs não dependem uma da outra: juntas, o cartão espera a mais lenta das
+        // duas consultas, e não a soma, como quando os PRs só saíam depois da esteira
+        await Task.WhenAll(CarregarCiAsync(cartao), CarregarPrsAsync(cartao));
+    }
+
+    private static async Task CarregarCiAsync(CartaoRepoViewModel cartao)
+    {
+        try
+        {
+            var run = await GitHubService.UltimaExecucaoAsync(
+                cartao.Slug, cartao.Status?.Branch ?? "", cartao.Usuario);
+
+            cartao.CiDetalhe = run.Detalhe;
+            cartao.CiWorkflow = run.Workflow;
+            cartao.CiUrl = run.Url;
+            cartao.CiSituacao = run.Situacao; // por último: é ele que reavisa a tela
+        }
+        catch (Exception)
+        {
+            cartao.CiSituacao = "nenhum";
         }
     }
 
@@ -532,10 +606,12 @@ public sealed partial class PainelViewModel : ObservableObject
 
         // o cartão de perfil também: Atualizar é o pedido explícito de dados novos
         var perfil = Perfil?.CarregarAsync(forcar: true);
+        var esperando = Esperando?.CarregarAsync(forcar: true);
 
         await _main.RefreshAllAsync();
         _main.AtualizarCartoesDoPainel();
         await CarregarEsteirasAsync();
         if (perfil is not null) await perfil;
+        if (esperando is not null) await esperando;
     }
 }

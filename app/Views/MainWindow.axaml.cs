@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
+using GRepos.Controls;
 using GRepos.Models;
 using GRepos.Services;
 using GRepos.ViewModels;
@@ -29,7 +30,12 @@ public partial class MainWindow : Window, IDialogService
 
         // arrastar um repositório para outro grupo, ou um grupo para dentro de outro. Fica
         // aqui, e não com o resto da árvore, porque precisa do view model já criado
-        if (this.FindControl<ListBox>("TreeList") is { } arvore) ArrasteNaArvore.Habilitar(arvore, _vm);
+        if (this.FindControl<ListBox>("TreeList") is { } arvore && this.FindControl<Control>("EntradaDoPainel") is { } painel)
+            ArrasteNaArvore.Habilitar(arvore, painel, _vm);
+
+        // o aviso compacto só vai para a barra quando o vão ao lado do Desfazer o comporta
+        if (this.FindControl<Panel>("VaoDaBarra") is { } vao)
+            vao.SizeChanged += (_, e) => _vm.VaoDaBarra = e.NewSize.Width;
 
         _vm.PropertyChanged += (_, e) =>
         {
@@ -37,20 +43,34 @@ public partial class MainWindow : Window, IDialogService
         };
         Closed += (_, _) => _vm.EncerrarTerminais();
 
-        Opened += async (_, _) =>
+        Opened += (_, _) =>
         {
-            try
-            {
-                await _vm.InitAsync();
-                ApplyTheme(_vm.Settings);
-                AplicarLarguraSidebar();
-            }
-            catch (System.Exception ex)
-            {
-                // falha na carga não pode deixar a janela em branco sem explicação
-                _vm.Notify($"Falha ao carregar o workspace: {ex.Message}", true);
-            }
+            Tempos.Marcar("janela aberta");
+            Carga = CarregarAsync();
         };
+    }
+
+    /// <summary>
+    /// A carga que a janela faz ao abrir. Ela termina reconstruindo a árvore, o que reabre o
+    /// repositório selecionado e zera o estado do remoto: quem mexe nesse estado logo depois
+    /// de abrir a janela precisa esperar por ela, senão a mudança some (foi o que derrubou o
+    /// build da 1.0.0.56, num teste que só falhava no CI, mais lento).
+    /// </summary>
+    public Task Carga { get; private set; } = Task.CompletedTask;
+
+    private async Task CarregarAsync()
+    {
+        try
+        {
+            await _vm.InitAsync();
+            ApplyTheme(_vm.Settings);
+            AplicarLarguraSidebar();
+        }
+        catch (System.Exception ex)
+        {
+            // falha na carga não pode deixar a janela em branco sem explicação
+            _vm.Notify($"Falha ao carregar o workspace: {ex.Message}", true);
+        }
     }
 
     private void InitializeComponent()
@@ -59,11 +79,16 @@ public partial class MainWindow : Window, IDialogService
         var divisor = this.FindControl<GridSplitter>("Divisor");
         if (divisor is not null) divisor.DragCompleted += (_, _) => GuardarLarguraSidebar();
 
+        // janela estreitada com a sidebar larga: a sidebar cede, e volta ao alargar. O conteúdo
+        // tem largura mínima, a da barra de ferramentas, e sem isso era ela que saía cortada
+        if (this.FindControl<Grid>("Layout") is { } layout) layout.SizeChanged += (_, _) => CaberSidebar();
+        if (this.FindControl<Border>("Barra") is { } barra) BarraCompacta.Acompanhar(barra);
+
         // Tunnel: o atalho precisa chegar antes do controle com o foco. Pelo caminho
         // normal (bubble) um TextBox no meio da tela poderia engolir a tecla.
         AddHandler(KeyDownEvent, AtalhoDeFiltro, RoutingStrategies.Tunnel);
 
-        // clique direito num grupo da árvore: subgrupo, editar e lote, sem ir às Preferências
+        // clique direito num grupo da árvore: subgrupo, editar e lote, sem ir às Configurações
         if (this.FindControl<ListBox>("TreeList") is { } arvore) arvore.ContextRequested += MenuDoGrupo;
     }
 
@@ -73,6 +98,14 @@ public partial class MainWindow : Window, IDialogService
         var caixa = this.FindControl<TextBox>("CaixaFiltro");
         if (caixa is null) return;
 
+        // F5: obtém e recarrega o repositório aberto, de qualquer lugar da janela
+        if (e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (DataContext is MainViewModel m) m.AtualizarCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         // no terminal o Ctrl+F é do bash (avança o cursor), não do filtro
         if ((e.Source as Visual)?.FindAncestorOfType<AvaloniaTerminal.TerminalControl>(includeSelf: true) is not null)
             return;
@@ -81,6 +114,14 @@ public partial class MainWindow : Window, IDialogService
         if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Control)
         {
             if (DataContext is MainViewModel vm) vm.AbrirPaletaCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        // Ctrl+Shift+F: a busca no GitHub, como o "procurar nos arquivos" dos editores
+        if (e.Key == Key.F && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+        {
+            if (DataContext is MainViewModel vm) vm.AbrirBuscaCommand.Execute(null);
             e.Handled = true;
             return;
         }
@@ -184,6 +225,17 @@ public partial class MainWindow : Window, IDialogService
         var largura = _vm.Settings.SidebarWidth;
         if (largura >= coluna.MinWidth && largura > 0)
             coluna.Width = new GridLength(largura);
+        CaberSidebar();
+    }
+
+    private void CaberSidebar()
+    {
+        if (this.FindControl<Grid>("Layout") is not { ColumnDefinitions.Count: 3 } g || g.Bounds.Width <= 0) return;
+
+        var sidebar = g.ColumnDefinitions[0];
+        var cabe = g.Bounds.Width - g.ColumnDefinitions[1].Width.Value - g.ColumnDefinitions[2].MinWidth;
+        if (sidebar.Width.IsAbsolute)
+            sidebar.Width = new GridLength(JanelaGuardada.ColunaQueCede(_vm.Settings.SidebarWidth, sidebar.MinWidth, cabe));
     }
 
     private void GuardarLarguraSidebar()
@@ -211,6 +263,10 @@ public partial class MainWindow : Window, IDialogService
                 // o texto sobre o destaque segue o brilho da cor escolhida, senão
                 // some no claro (ou no escuro, dependendo do que o usuário pegou)
                 app.Resources["OnAccent"] = new SolidColorBrush(Contraste(accent));
+
+                // as pílulas azuis seguem a cor escolhida: glifo, fundo e contorno no mesmo tom
+                app.Resources["AccentFundo"] = new SolidColorBrush(accent, 0x24 / 255.0);
+                app.Resources["AccentContorno"] = new SolidColorBrush(accent, 0x66 / 255.0);
             }
         }
 
@@ -239,19 +295,30 @@ public partial class MainWindow : Window, IDialogService
         var nome = grupo.Name;
         var menu = new MenuFlyout();
 
-        var sub = new MenuItem { Header = $"Novo subgrupo em {nome}…" };
+        var sub = ItemDeMenu.Novo($"Novo subgrupo em {nome}…", Glifos.NovaPasta, "amarelo");
         sub.Click += async (_, _) => await _vm.NovoGrupoAsync(id);
-        var editar = new MenuItem { Header = "Editar grupo… (nome, cor e onde fica)" };
+        var editar = ItemDeMenu.Novo("Editar grupo… (nome, cor e onde fica)", Glifos.Editar, "azul");
         editar.Click += async (_, _) => await _vm.EditGroupAsync(id);
-        var lote = new MenuItem { Header = "Em lote… (obter, puxar, enviar, trocar de branch)" };
+        var obter = ItemDeMenu.Novo($"Obter em {nome} (fetch)", Glifos.Obter, "azul");
+        obter.IsEnabled = !_vm.Scanning;
+        obter.Click += async (_, _) => await _vm.ObterEmAsync(_vm.ReposDoGrupo(id));
+        var lote = ItemDeMenu.Novo("Em lote… (obter, puxar, enviar, trocar de branch)", Glifos.Lote, "roxo");
         lote.Click += async (_, _) => await _vm.AbrirLoteAsync(nome, _vm.ReposDoGrupo(id));
 
         menu.Items.Add(sub);
         menu.Items.Add(editar);
         menu.Items.Add(new Separator());
+        menu.Items.Add(obter);
         menu.Items.Add(lote);
         menu.ShowAt(onde, showAtPointer: true);
         e.Handled = true;
+    }
+
+    /// <summary>O Painel, no alto da sidebar: tira a seleção da árvore e abre o painel geral.</summary>
+    private void OnPainelClick(object? sender, RoutedEventArgs e)
+    {
+        if (this.FindControl<ListBox>("TreeList") is { } arvore) arvore.SelectedItem = null;
+        _vm.MostrarPainel(null);
     }
 
     // a ListBox mistura grupos, pares e repositórios: só repositório vira seleção
@@ -271,11 +338,6 @@ public partial class MainWindow : Window, IDialogService
                 _vm.MostrarPainel(group.Id.Length == 0 ? "" : group.Id);
                 _vm.ToggleGroupCommand.Execute(group);
                 break;
-            case PainelNode:
-                list.SelectedItem = null;
-                _vm.MostrarPainel(null);
-                break;
-            case SeparadorNode:
             case PairNode:
                 list.SelectedItem = _vm.SelectedNode;
                 break;
@@ -286,6 +348,9 @@ public partial class MainWindow : Window, IDialogService
 
     public Task<bool> ConfirmAsync(string title, string message) =>
         new ConfirmWindow(title, message).ShowDialog<bool>(this);
+
+    public Task<bool> ConfirmarComAvisoAsync(string title, string aviso, string message) =>
+        new ConfirmWindow(title, message, aviso: aviso).ShowDialog<bool>(this);
 
     public async Task<string?> PickFolderAsync(string title)
     {
@@ -347,6 +412,14 @@ public partial class MainWindow : Window, IDialogService
 
     public Task ShowPullRequestsAsync(PullRequestsViewModel vm) =>
         new PullRequestsWindow(vm).ShowDialog(this);
+
+    public Task ShowReleasesAsync(ReleasesViewModel vm) => new ReleasesWindow(vm).ShowDialog(this);
+
+    public Task ShowPublicarRepoAsync(PublicarRepoViewModel vm) => new PublicarRepoWindow(vm).ShowDialog(this);
+
+    public Task ShowSegredosAsync(SegredosViewModel vm) => new SegredosWindow(vm).ShowDialog(this);
+
+    public Task ShowBuscaAsync(BuscaViewModel vm) => new BuscaWindow(vm).ShowDialog(this);
 
     public Task ShowStashAsync(MainViewModel main, Repo repo) =>
         new StashWindow(main, repo).ShowDialog(this);

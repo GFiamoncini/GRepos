@@ -54,7 +54,7 @@ public static class GitService
             throw new GitException(
                 "A operação passou de " + (int)TempoLimiteRede.TotalSeconds + " segundos e foi cancelada. " +
                 "Costuma ser uma janela de login do Git Credential Manager esperando resposta — " +
-                "procure-a na barra de tarefas, ou configure o usuário em Preferências → Contas.");
+                "procure-a na barra de tarefas, ou configure o usuário em Configurações → Contas.");
         }
     }
 
@@ -256,13 +256,16 @@ public static class GitService
 
     public static async Task<RepoStatus> StatusAsync(string repo) => (await StatusAndChangesAsync(repo)).Status;
 
+    /// <summary>Contador do <see cref="RepoStatus.Leitura"/>, tirado antes de o git rodar.</summary>
+    private static long _leituras;
+
     /// <summary>
     /// Status e lista de arquivos de uma única chamada ao git: as duas informações saem
     /// do mesmo "git status", e rodá-lo duas vezes dobrava o custo de abrir um repositório.
     /// </summary>
     public static async Task<(RepoStatus Status, List<FileChange> Files)> StatusAndChangesAsync(string repo)
     {
-        var s = new RepoStatus();
+        var s = new RepoStatus { Leitura = Interlocked.Increment(ref _leituras) };
         if (!Directory.Exists(repo))
         {
             s.Error = "pasta não encontrada";
@@ -286,6 +289,7 @@ public static class GitService
             return (s, new List<FileChange>());
         }
 
+        var temContagem = false;
         foreach (var line in raw.Split('\n'))
         {
             if (line.StartsWith("# branch.head ")) s.Branch = line[14..].Trim();
@@ -293,6 +297,7 @@ public static class GitService
             else if (line.StartsWith("# branch.oid ")) s.Head = line[13..].Trim();
             else if (line.StartsWith("# branch.ab "))
             {
+                temContagem = true;
                 foreach (var tok in line[12..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 {
                     if (tok.Length < 2 || !int.TryParse(tok[1..], out var n)) continue;
@@ -309,6 +314,10 @@ public static class GitService
             }
         }
 
+        // par configurado, mas sem a linha da contagem: a branch remota não existe. "(initial)"
+        // é o repositório ainda sem commit, que não tem o que enviar
+        s.ParAusente = !string.IsNullOrEmpty(s.Upstream) && !temContagem && s.Head != "(initial)";
+
         s.Stashes = CountStashes(repo);
 
         var arquivos = ParsePorcelainV2(raw);
@@ -316,6 +325,46 @@ public static class GitService
         s.PendingFiles = arquivos.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
         return (s, arquivos);
+    }
+
+    /// <summary>
+    /// O que o Enviar leva ao remoto: commits e arquivos distintos. Fica fora do status de
+    /// propósito: é outro processo do git, com o custo de um status inteiro, e só o
+    /// repositório aberto mostra o número. Quem chama guarda o resultado enquanto o HEAD
+    /// e o remoto não andam.
+    /// </summary>
+    public static async Task<EnvioPendente> EnvioPendenteAsync(string repo, RepoStatus status)
+    {
+        if (!status.TemOQueEnviar) return EnvioPendente.Nada;
+
+        if (status.TemPar)
+        {
+            // três pontos: o que este lado mudou desde que se separou do remoto. Com dois,
+            // o arquivo de um commit que só existe lá entraria na conta do que enviar
+            var nomes = await Run(repo, "diff", "--name-only", "@{upstream}...HEAD");
+            return new EnvioPendente(status.Ahead, EnvioPendente.ContarArquivos(nomes));
+        }
+
+        // branch sem par, nova ou com o par apagado no remoto: vai o que nenhuma branch do
+        // origin tem ainda. O "branch.ab" do status não existe aqui, e o selo ficava vazio
+        // mesmo com commits a enviar
+        var log = await Run(repo, "log", EnvioPendente.FormatoDoLog, "--name-only", "HEAD", "--not", "--remotes=origin");
+        return EnvioPendente.DoLog(log);
+    }
+
+    /// <summary>
+    /// O que o Puxar traz: os commits atrás e os arquivos distintos que eles mudam. Como o
+    /// envio, é um git a mais e fica fora do status. Vale o que o último Obter trouxe.
+    /// </summary>
+    public static async Task<RecebimentoPendente> RecebimentoPendenteAsync(string repo, RepoStatus status)
+    {
+        if (status.Behind <= 0 || status.Error is not null || !status.TemPar)
+            return RecebimentoPendente.Nada;
+
+        // os três pontos ao contrário do envio: o que o remoto mudou desde que este lado se
+        // separou dele, sem os arquivos dos commits que só existem aqui
+        var nomes = await Run(repo, "diff", "--name-only", "HEAD...@{upstream}");
+        return new RecebimentoPendente(status.Behind, EnvioPendente.ContarArquivos(nomes));
     }
 
     /// <summary>
@@ -354,6 +403,41 @@ public static class GitService
         if (!line.StartsWith(prefix)) return null;
         gitDir = line[prefix.Length..].Trim();
         return Path.IsPathRooted(gitDir) ? gitDir : Path.GetFullPath(Path.Combine(repo, gitDir));
+    }
+
+    /// <summary>
+    /// Branch atual lida direto do <c>HEAD</c>, sem chamar o git: é o que a árvore mostra
+    /// enquanto o status do repositório não chega. Com sessenta repositórios a varredura leva
+    /// alguns segundos, e a branch só aparecia com ela. Null quando não dá para saber assim
+    /// (HEAD solto, pasta que não é repositório): aí a branch espera o status, como antes.
+    /// </summary>
+    public static string? BranchDoHead(string repo)
+    {
+        try
+        {
+            if (GitDir(repo) is not { } gitDir) return null;
+            var head = Path.Combine(gitDir, "HEAD");
+            return File.Exists(head) ? BranchDoConteudoDoHead(File.ReadAllText(head)) : null;
+        }
+        catch (Exception)
+        {
+            return null; // é só uma prévia: o status traz a branch de qualquer jeito
+        }
+    }
+
+    /// <summary>
+    /// "ref: refs/heads/feat/x" vira "feat/x". Hash (HEAD solto) e o ".invalid" que o git
+    /// grava no HEAD dos repositórios com reftable (a branch de verdade fica nas tabelas)
+    /// não dizem a branch: null.
+    /// </summary>
+    public static string? BranchDoConteudoDoHead(string conteudo)
+    {
+        const string prefixo = "ref: refs/heads/";
+        var linha = conteudo.Trim();
+        if (!linha.StartsWith(prefixo, StringComparison.Ordinal)) return null;
+
+        var branch = linha[prefixo.Length..].Trim();
+        return branch.Length == 0 || branch == ".invalid" ? null : branch;
     }
 
     // ------------------------------------------------- operação em andamento
@@ -634,6 +718,80 @@ public static class GitService
 
     public static Task<string> CreateTagAsync(string repo, string name, string hash) =>
         Run(repo, "tag", name, hash);
+
+    /// <summary>O remoto que fala com o GitHub: origin quando existe, senão o primeiro.</summary>
+    public static async Task<string> RemotoPrincipalAsync(string repo)
+    {
+        var remotos = (await Run(repo, "remote"))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return remotos.Contains("origin") ? "origin" : remotos.FirstOrDefault() ?? "origin";
+    }
+
+    /// <summary>
+    /// Traz um pull request para a máquina e muda para ele — o "gh pr checkout". PR do
+    /// próprio repositório usa a branch dele (criada acompanhando a do remoto, ou
+    /// avançada se já existe); PR de fork, cuja branch não está no remoto, vira
+    /// <c>pr/N</c>, buscada pelo endereço que o GitHub mantém para todo PR. Nada é
+    /// forçado: se a branch local divergiu, o git recusa e explica.
+    /// </summary>
+    /// <returns>A branch em que o repositório ficou.</returns>
+    public static async Task<string> TrazerPullRequestAsync(string repo, int numero, string origem, bool deFork)
+    {
+        var remoto = await RemotoPrincipalAsync(repo);
+        var atual = (await Run(repo, "rev-parse", "--abbrev-ref", "HEAD")).Trim();
+
+        if (!deFork && origem.Length > 0)
+        {
+            await RedeAsync(repo, "fetch", remoto, origem);
+            if (await ExisteBranchAsync(repo, origem))
+            {
+                if (atual != origem) await Run(repo, "checkout", origem);
+                await Run(repo, "merge", "--ff-only", $"{remoto}/{origem}");
+            }
+            else
+            {
+                await Run(repo, "checkout", "-b", origem, "--track", $"{remoto}/{origem}");
+            }
+            return origem;
+        }
+
+        var local = $"pr/{numero}";
+        if (atual == local)
+        {
+            // não dá para buscar direto para a branch em que se está: busca e avança
+            await RedeAsync(repo, "fetch", remoto, $"pull/{numero}/head");
+            await Run(repo, "merge", "--ff-only", "FETCH_HEAD");
+        }
+        else
+        {
+            await RedeAsync(repo, "fetch", remoto, $"pull/{numero}/head:{local}");
+            await Run(repo, "checkout", local);
+        }
+        return local;
+    }
+
+    private static async Task<bool> ExisteBranchAsync(string repo, string nome)
+    {
+        try
+        {
+            await Run(repo, "rev-parse", "--verify", "--quiet", $"refs/heads/{nome}");
+            return true;
+        }
+        catch (GitException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Envia uma tag que só existe aqui (a release precisa dela no GitHub).</summary>
+    public static async Task EnviarTagAsync(string repo, string tag) =>
+        await RedeAsync(repo, "push", await RemotoPrincipalAsync(repo), "refs/tags/" + tag);
+
+    /// <summary>Tags locais, da mais nova para a mais antiga (pela data de criação).</summary>
+    public static async Task<List<string>> TagsAsync(string repo) =>
+        (await Run(repo, "for-each-ref", "--sort=-creatordate", "--format=%(refname:short)", "refs/tags"))
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .ToList();
 
     /// <summary>Aplica um patch (bloco isolado) no index.</summary>
     public static Task ApplyPatchAsync(string repo, string patch, bool cached, bool reverse)
@@ -1004,6 +1162,23 @@ public static class GitService
     public static Task<string> SetRemoteUrlAsync(string repo, string url) =>
         Run(repo, "remote", "set-url", "origin", url);
 
+    public static Task<string> AdicionarRemotoAsync(string repo, string nome, string url) =>
+        Run(repo, "remote", "add", nome, url);
+
+    /// <summary>O repositório já tem algum commit? Sem nenhum, não há o que enviar.</summary>
+    public static async Task<bool> TemCommitsAsync(string repo)
+    {
+        try
+        {
+            await Run(repo, "rev-parse", "--verify", "--quiet", "HEAD");
+            return true;
+        }
+        catch (GitException)
+        {
+            return false;
+        }
+    }
+
     public static Task<string> CheckoutAsync(string repo, string name) => Run(repo, "checkout", name);
 
     /// <summary>
@@ -1020,8 +1195,13 @@ public static class GitService
     /// usuário — por isso também ficou muito mais rápido.
     /// </summary>
     /// <param name="autores">Trechos que identificam o autor, como "&lt;email&gt;".</param>
+    /// <param name="porLinguagem">
+    /// Recebe as linhas mexidas (adicionadas mais removidas) por linguagem, na mesma passada:
+    /// é de onde sai a barra de linguagens do cartão de perfil.
+    /// </param>
     public static async Task<(long Adicionadas, long Removidas)> ContarLinhasAsync(
-        string repo, IReadOnlyCollection<string> autores, ISet<string>? jaContados = null)
+        string repo, IReadOnlyCollection<string> autores, ISet<string>? jaContados = null,
+        IDictionary<string, long>? porLinguagem = null)
     {
         if (autores.Count == 0) return (0, 0);
 
@@ -1032,14 +1212,15 @@ public static class GitService
         };
         foreach (var a in autores) args.Add("--author=" + a);
 
-        return SomarNumstatPorCommit(await RunAsync(repo, args), jaContados ?? new HashSet<string>());
+        return SomarNumstatPorCommit(await RunAsync(repo, args), jaContados ?? new HashSet<string>(), porLinguagem);
     }
 
     /// <summary>
     /// Soma o numstat commit a commit, pulando os que já foram contados. Cada commit
     /// começa com uma linha "\x01hash".
     /// </summary>
-    internal static (long Adicionadas, long Removidas) SomarNumstatPorCommit(string saida, ISet<string> jaContados)
+    internal static (long Adicionadas, long Removidas) SomarNumstatPorCommit(
+        string saida, ISet<string> jaContados, IDictionary<string, long>? porLinguagem = null)
     {
         long mais = 0, menos = 0;
         var contando = false;
@@ -1057,8 +1238,15 @@ public static class GitService
             var partes = linha.Split('\t');
             if (partes.Length < 3) continue;
 
-            if (long.TryParse(partes[0], out var a)) mais += a;
-            if (long.TryParse(partes[1], out var r)) menos += r;
+            var temA = long.TryParse(partes[0], out var a);
+            var temR = long.TryParse(partes[1], out var r);
+            if (temA) mais += a;
+            if (temR) menos += r;
+
+            // binário vem com "-" nos dois números e não tem linha para contar
+            if (porLinguagem is not null && (temA || temR) &&
+                EstatisticasDoPerfil.LinguagemDoCaminho(partes[2]) is { } linguagem)
+                porLinguagem[linguagem] = porLinguagem.TryGetValue(linguagem, out var ja) ? ja + a + r : a + r;
         }
 
         return (mais, menos);
@@ -1111,6 +1299,19 @@ public static class GitService
 
     public static Task<string> CreateBranchAsync(string repo, string name, bool checkout) =>
         checkout ? Run(repo, "checkout", "-b", name) : Run(repo, "branch", name);
+
+    /// <summary>
+    /// Quantos commits só essa branch alcança: nenhuma outra branch, tag ou remota os tem.
+    /// É o que se perde ao excluí-la. Mais fiel que o "-d" do git, que só olha a branch atual
+    /// e o upstream, e reclamaria de commit que está a salvo em outra branch.
+    /// </summary>
+    public static async Task<int> CommitsSoNaBranchAsync(string repo, string branch) =>
+        int.Parse((await Run(repo, "rev-list", "--count", $"refs/heads/{branch}",
+            "--not", $"--exclude=refs/heads/{branch}", "--all")).Trim());
+
+    /// <summary>Com "-D": quem chega aqui já viu o que se perde (<see cref="CommitsSoNaBranchAsync"/>).</summary>
+    public static Task<string> ExcluirBranchAsync(string repo, string branch) =>
+        Run(repo, "branch", "-D", "--", branch);
 
     // ----------------------------------------------------------------- stash
 
@@ -1198,17 +1399,49 @@ public static class GitService
             .Take(limit)
             .ToList();
 
-        if (termo.Length >= 4 && termo.All(Uri.IsHexDigit))
-        {
-            try
-            {
-                var porHash = (await RunAsync(repo, new[] { "log", "-1", LogFormat, termo + "^{commit}", "--" }))
-                    .Split(RS).Where(r => r.Trim().Length > 0).Select(ParseCommit).FirstOrDefault();
-                if (porHash is not null && lista.All(c => c.Hash != porHash.Hash)) lista.Insert(0, porHash);
-            }
-            catch (GitException) { /* não era hash de nenhum commit */ }
-        }
+        var porHash = await CommitsPorPrefixoAsync(repo, termo);
+        lista.InsertRange(0, porHash.Where(h => lista.All(c => c.Hash != h.Hash)));
         return lista;
+    }
+
+    private const int MaxCommitsPorPrefixo = 50;
+
+    /// <summary>
+    /// Commits cujo hash começa com o termo, do mais novo para o mais antigo. Aceita o
+    /// hash colado com "#" na frente. Prefixo ambíguo devolve todos os candidatos: pedir
+    /// <c>prefixo^{commit}</c> ao git falha quando mais de um commit começa igual.
+    /// </summary>
+    public static async Task<List<Commit>> CommitsPorPrefixoAsync(string repo, string termo)
+    {
+        var prefixo = termo.Trim().TrimStart('#');
+        if (prefixo.Length is < 4 or > 40 || !prefixo.All(Uri.IsHexDigit)) return new();
+
+        try
+        {
+            // --disambiguate lista objetos de qualquer tipo; o cat-file separa os commits
+            var objetos = (await RunAsync(repo, new[] { "rev-parse", "--disambiguate=" + prefixo }))
+                .Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+            if (objetos.Count == 0) return new();
+
+            var commits = (await RunAsync(repo, new[] { "cat-file", "--batch-check" }, string.Join("\n", objetos) + "\n"))
+                .Split('\n').Select(l => l.Trim().Split(' '))
+                .Where(p => p.Length >= 2 && p[1] == "commit")
+                .Select(p => p[0])
+                .Take(MaxCommitsPorPrefixo)
+                .ToList();
+            if (commits.Count == 0) return new();
+
+            var args = new List<string> { "log", "--no-walk=sorted", LogFormat };
+            args.AddRange(commits);
+            args.Add("--");
+            return (await RunAsync(repo, args)).Split(RS)
+                .Where(r => r.Trim().Length > 0)
+                .Select(ParseCommit)
+                .Where(c => c is not null)
+                .Select(c => c!)
+                .ToList();
+        }
+        catch (GitException) { return new(); /* não era hash de nenhum commit */ }
     }
 
     private static Commit? ParseCommit(string record)

@@ -30,6 +30,9 @@ public sealed record ContextoPr(string Slug, string Branch, string Usuario, stri
     /// janela abre direto no formulário de PR novo.
     /// </summary>
     public string DestinoInicial { get; init; } = "";
+
+    /// <summary>Pasta do repositório: sem ela não há como trazer um PR para a máquina.</summary>
+    public string RepoPath { get; init; } = "";
 }
 
 /// <summary>Forma de mesclar, com o nome que o GitHub mostra no botão.</summary>
@@ -162,6 +165,12 @@ public sealed partial class PullRequestsViewModel : ObservableObject
         _ctx = contexto;
         _dialogs = dialogs;
 
+        Pessoas = new PessoasViewModel(contexto.Slug, contexto.Usuario, ehPr: true)
+        {
+            AoFalhar = mensagem => Erro = mensagem,
+            AoMudar = RecarregarEscolhidoAsync,
+        };
+
         Editor = new ConversaViewModel(contexto.Slug, contexto.Usuario)
         {
             AoFalhar = mensagem => Erro = mensagem,
@@ -215,7 +224,7 @@ public sealed partial class PullRequestsViewModel : ObservableObject
     partial void OnMostrarFechadosChanged(bool value)
     {
         OnPropertyChanged(nameof(TextoVazio));
-        _ = CarregarAsync();
+        if (!_semRecarga) _ = CarregarAsync();
     }
 
     partial void OnExecutandoChanged(bool value) => AvisarBotoes();
@@ -292,9 +301,12 @@ public sealed partial class PullRequestsViewModel : ObservableObject
     public bool PodeMesclar => !Executando && SituacaoDeMesclagem(Selecionada?.Pr, Detalhe).Mesclavel;
     public bool PodeFechar => !Executando && Selecionada is { Pr.Aberto: true };
 
+    /// <summary>Trazer para a máquina só faz sentido com a pasta do repositório e o PR aberto.</summary>
+    public bool PodeTrazer => !Executando && _ctx.RepoPath.Length > 0 && Selecionada is { Pr.Aberto: true };
+
     private void AvisarBotoes()
     {
-        foreach (var p in new[] { nameof(PodeMesclar), nameof(PodeFechar), nameof(PodeCriar), nameof(AvisoNovo),
+        foreach (var p in new[] { nameof(PodeMesclar), nameof(PodeFechar), nameof(PodeTrazer), nameof(PodeCriar), nameof(AvisoNovo),
                                   nameof(PodeRevisar), nameof(PodePedirMudancas), nameof(RevisarDica),
                                   nameof(PodeEditarPr), nameof(PodeSalvarPr) })
             OnPropertyChanged(p);
@@ -311,7 +323,18 @@ public sealed partial class PullRequestsViewModel : ObservableObject
         AvisarBotoes();
     }
 
-    partial void OnDetalheChanged(PullRequest? value) => AvisarDetalhe();
+    /// <summary>Responsáveis, revisores e marco do PR escolhido.</summary>
+    public PessoasViewModel Pessoas { get; }
+
+    partial void OnDetalheChanged(PullRequest? value)
+    {
+        AvisarDetalhe();
+        MostrarPessoas(value ?? Selecionada?.Pr);
+    }
+
+    private void MostrarPessoas(PullRequest? pr) =>
+        Pessoas.Mostrar(pr?.Numero ?? 0, pr?.Responsaveis ?? new List<string>(), pr?.Revisores ?? new List<string>(),
+            new Marco(pr?.MarcoNumero ?? 0, pr?.Marco ?? ""));
 
     partial void OnSelecionadaChanged(PrViewModel? value)
     {
@@ -321,6 +344,7 @@ public sealed partial class PullRequestsViewModel : ObservableObject
         Detalhe = null;
         Verificacoes.Clear();
         AvisarDetalhe();
+        MostrarPessoas(value?.Pr);
 
         if (value is not null)
         {
@@ -1008,10 +1032,12 @@ public sealed partial class PullRequestsViewModel : ObservableObject
 
         Executando = true;
         Erro = "";
+        Info = "";
         try
         {
+            var destino = NovoDestino;
             var criado = await GitHubService.CriarPullRequestAsync(
-                _ctx.Slug, NovoTitulo, NovoCorpo, _ctx.Branch, NovoDestino, NovoRascunho, _ctx.Usuario);
+                _ctx.Slug, NovoTitulo, NovoCorpo, _ctx.Branch, destino, NovoRascunho, _ctx.Usuario);
 
             NovoCorpo = "";
             Criando = false;
@@ -1019,6 +1045,13 @@ public sealed partial class PullRequestsViewModel : ObservableObject
 
             if (criado is not null)
                 Selecionada = Lista.FirstOrDefault(p => p.Pr.Numero == criado.Numero) ?? Selecionada;
+
+            // sem esta faixa a janela só passava para o detalhe, e o próximo passo parecia o
+            // Mesclar: um PR foi mesclado 16 s depois de criado, sem revisão, achando que não tinha saído
+            Info = criado is null
+                ? $"Pull request criado de {_ctx.Branch} para {destino}."
+                : $"Pull request #{criado.Numero} criado de {_ctx.Branch} para {destino}.";
+            InfoUrl = criado?.Url ?? "";
         }
         catch (Exception e)
         {
@@ -1038,14 +1071,72 @@ public sealed partial class PullRequestsViewModel : ObservableObject
         var item = Selecionada;
         if (item is null || !PodeMesclar) return;
 
-        if (_dialogs is not null && !await _dialogs.ConfirmAsync(
+        if (_dialogs is not null && !await _dialogs.ConfirmarComAvisoAsync(
                 "Mesclar pull request",
+                await AvisoDeRevisaoAsync(item),
                 $"Mesclar {item.Numero} \"{item.Titulo}\"\n{item.Caminho}\n\n" +
                 $"Forma: {Metodo.Nome}. Isso altera a branch {item.Pr.Destino} no GitHub e não tem desfazer por aqui."))
             return;
 
-        await EscreverAsync(() => GitHubService.MesclarPullRequestAsync(_ctx.Slug, item.Pr.Numero, Metodo.Id, _ctx.Usuario));
+        Executando = true;
+        Erro = "";
+        Info = "";
+        try
+        {
+            await GitHubService.MesclarPullRequestAsync(_ctx.Slug, item.Pr.Numero, Metodo.Id, _ctx.Usuario);
+            Alterou = true;
+            Info = $"PR {item.Numero} mesclado com sucesso em {item.Pr.Destino}.";
+            InfoUrl = item.Pr.Url;
+
+            // mesclado ele sai dos abertos: a lista passa a mostrar os fechados, com ele
+            // selecionado, para se ver o resultado
+            _semRecarga = true;
+            MostrarFechados = true;
+            _semRecarga = false;
+            Executando = false;
+            await CarregarAsync();
+            Selecionada = Lista.FirstOrDefault(p => p.Pr.Numero == item.Pr.Numero) ?? Selecionada;
+        }
+        catch (Exception e)
+        {
+            Erro = e.Message;
+        }
+        finally
+        {
+            _semRecarga = false;
+            Executando = false;
+        }
     }
+
+    /// <summary>
+    /// O que dizer em destaque antes de mesclar, pelas revisões do PR: sem aprovação ou com
+    /// pedido de mudanças. Vazio quando há aprovação (ou quando as revisões não vieram: a
+    /// confirmação segue sem o aviso, como antes).
+    /// </summary>
+    private async Task<string> AvisoDeRevisaoAsync(PrViewModel item)
+    {
+        try
+        {
+            var (aprovaram, pediramMudancas) = await GitHubService.RevisoesDoPrAsync(_ctx.Slug, item.Pr.Numero, _ctx.Usuario);
+            return AvisoDeRevisao(aprovaram, pediramMudancas);
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    internal static string AvisoDeRevisao(int aprovaram, int pediramMudancas) =>
+        pediramMudancas > 0
+            ? pediramMudancas == 1
+                ? "Há um pedido de mudanças neste pull request, ainda sem nova aprovação."
+                : $"Há {pediramMudancas} pedidos de mudanças neste pull request, ainda sem nova aprovação."
+            : aprovaram == 0
+                ? "Este pull request ainda não tem revisão aprovada. Mesclar agora pula a revisão."
+                : "";
+
+    /// <summary>Troca de filtro feita pelo próprio código, que já recarrega em seguida.</summary>
+    private bool _semRecarga;
 
     [RelayCommand]
     private async Task FecharPrAsync()
@@ -1059,6 +1150,78 @@ public sealed partial class PullRequestsViewModel : ObservableObject
             return;
 
         await EscreverAsync(() => GitHubService.FecharPullRequestAsync(_ctx.Slug, item.Pr.Numero, _ctx.Usuario));
+    }
+
+    /// <summary>
+    /// Traz o PR para a máquina e muda para a branch dele — o "gh pr checkout". Confirma
+    /// antes: troca a branch do repositório, e alteração não salva vai junto.
+    /// </summary>
+    [RelayCommand]
+    private async Task TrazerAsync()
+    {
+        var item = Selecionada;
+        if (item is null || !PodeTrazer) return;
+
+        var deFork = item.Pr.OrigemRepo.Length > 0 &&
+                     !item.Pr.OrigemRepo.Equals(_ctx.Slug, StringComparison.OrdinalIgnoreCase);
+        var branch = deFork ? $"pr/{item.Pr.Numero}" : item.Pr.Origem;
+
+        if (_dialogs is not null && !await _dialogs.ConfirmAsync(
+                "Trazer para a máquina",
+                $"Trazer {item.Numero} \"{item.Titulo}\" e mudar o repositório para a branch {branch}?\n\n" +
+                (deFork ? $"O PR vem de um fork ({item.Pr.OrigemRepo}); a branch local se chama {branch}.\n" : "") +
+                "Se ela já existe aqui, é só avançada; alterações não salvas vão junto para ela."))
+            return;
+
+        Executando = true;
+        Erro = "";
+        Info = "";
+        try
+        {
+            var ficou = await GitService.TrazerPullRequestAsync(_ctx.RepoPath, item.Pr.Numero, item.Pr.Origem, deFork);
+            Alterou = true;
+            Info = $"O repositório está agora na branch {ficou}, com o conteúdo do PR {item.Numero}.";
+        }
+        catch (Exception e)
+        {
+            Erro = e.Message;
+        }
+        finally
+        {
+            Executando = false;
+        }
+    }
+
+    /// <summary>O que deu certo e merece ser dito (o PR criado, mesclado ou trazido), no lugar do erro.</summary>
+    [ObservableProperty] private string _info = "";
+
+    public bool TemInfo => Info.Length > 0;
+
+    /// <summary>O endereço do PR de que a faixa verde fala: com ele, ela ganha o "Abrir no GitHub".</summary>
+    [ObservableProperty] private string _infoUrl = "";
+
+    public bool TemInfoUrl => TemInfo && InfoUrl.Length > 0;
+
+    partial void OnInfoChanged(string value)
+    {
+        OnPropertyChanged(nameof(TemInfo));
+        if (value.Length == 0) InfoUrl = "";
+        OnPropertyChanged(nameof(TemInfoUrl));
+    }
+
+    partial void OnInfoUrlChanged(string value) => OnPropertyChanged(nameof(TemInfoUrl));
+
+    [RelayCommand]
+    private void AbrirInfoNoGitHub()
+    {
+        try
+        {
+            if (InfoUrl.Length > 0) ShellService.AbrirUrl(InfoUrl);
+        }
+        catch (Exception e)
+        {
+            Erro = e.Message;
+        }
     }
 
     private async Task EscreverAsync(Func<Task> acao)

@@ -184,6 +184,81 @@ public class TerminalTests
         janela.Close();
     }
 
+    /// <summary>
+    /// Vídeo inverso (SGR 7) com a cor padrão troca o texto e o fundo do terminal, como no Windows
+    /// Terminal. O oh-my-posh (tema paradox) abre o prompt com um triângulo (U+E0B0) amarelo de
+    /// fundo padrão, inverso: ele saía branco, e o inverso sem cor nenhuma não invertia.
+    /// </summary>
+    [AvaloniaFact]
+    public void InversoComACorPadraoTrocaTextoEFundo()
+    {
+        // dez blocos como o começo do prompt, e o resto da linha em espaços inversos sem cor. O
+        // bloco aqui é o glifo da fonte, de borda suavizada: o ponto fica no meio da terceira célula
+        var cores = Pixels("\x1b[38;2;255;233;170;49m\x1b[7m" + new string('█', 10) + "\x1b[0m\x1b[7m" + new string(' ', 30) + "\x1b[0m",
+            (18, 8), (150, 8));
+
+        Assert.Equal(FundoPadrao, cores[0]); // o texto inverso fica na cor do fundo
+        Assert.Equal(Avalonia.Media.Colors.White, cores[1]); // e o fundo inverso, na do texto
+    }
+
+    /// <summary>
+    /// Cor RGB com vermelho e verde em zero continua RGB: o XTerm.NET devolve só o número, e o azul
+    /// puro (255) saía como a cor 255 da paleta, cinza.
+    /// </summary>
+    [AvaloniaFact]
+    public void CorRgbNaoViraCorDaPaleta()
+    {
+        var cores = Pixels("\x1b[48;2;0;0;255m" + new string(' ', 30) + "\x1b[0m", (18, 8));
+
+        Assert.Equal(Avalonia.Media.Color.FromRgb(0, 0, 255), cores[0]);
+    }
+
+    /// <summary>
+    /// Texto em tons de cinza, como no Windows Terminal: com o ClearType padrão o prompt do
+    /// oh-my-posh saía fino e com franjas coloridas perto do WT.
+    /// </summary>
+    [AvaloniaFact]
+    public void TextoDoTerminalSaiEmTonsDeCinza()
+    {
+        var controle = new AvaloniaTerminal.TerminalControl();
+        Assert.Equal(Avalonia.Media.TextRenderingMode.Antialias, Avalonia.Media.RenderOptions.GetTextRenderingMode(controle.Children[0]));
+    }
+
+    private static readonly Avalonia.Media.Color FundoPadrao = Avalonia.Media.Color.FromRgb(0x14, 0x15, 0x1B);
+
+    /// <summary>
+    /// O texto escrito num terminal de 300 x 100 e a cor de cada ponto, já desenhado. Os pontos
+    /// contam do canto do terminal, não da janela: no Linux a janela tem a barra do app no alto.
+    /// </summary>
+    private static Avalonia.Media.Color[] Pixels(string texto, params (int X, int Y)[] pontos)
+    {
+        var modelo = new AvaloniaTerminal.TerminalControlModel();
+        var controle = new AvaloniaTerminal.TerminalControl { Model = modelo, DefaultBackground = new Avalonia.Media.SolidColorBrush(FundoPadrao) };
+        var janela = new Avalonia.Controls.Window { Width = 300, Height = 100, Content = controle };
+        janela.Show();
+        Dispatcher.UIThread.RunJobs();
+        modelo.Feed(texto);
+        var origem = Avalonia.VisualExtensions.TranslatePoint(controle, default, janela) ?? default;
+
+        // na suíte inteira o quadro às vezes ainda é o de antes do texto (só o fundo): captura
+        // de novo até algum ponto sair do fundo, certo ou errado
+        var cores = new Avalonia.Media.Color[pontos.Length];
+        for (var vez = 0; vez < 50 && Array.TrueForAll(cores, c => c == FundoPadrao || c == default); vez++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            using var quadro = janela.CaptureRenderedFrame()!;
+            using var bits = quadro.Lock();
+            for (var i = 0; i < pontos.Length; i++)
+            {
+                var cor = Avalonia.Media.Color.FromUInt32((uint)System.Runtime.InteropServices.Marshal.ReadInt32(bits.Address, ((pontos[i].Y + (int)origem.Y) * bits.RowBytes) + ((pontos[i].X + (int)origem.X) * 4)));
+                cores[i] = bits.Format == Avalonia.Platform.PixelFormats.Rgba8888 ? Avalonia.Media.Color.FromArgb(cor.A, cor.B, cor.G, cor.R) : cor;
+            }
+        }
+
+        janela.Close();
+        return cores;
+    }
+
     private sealed class SemDialogos : IDialogService
     {
         public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(false);

@@ -79,6 +79,16 @@ public class JanelaEHistoricoTests
     }
 
     [Fact]
+    public void Coluna_cede_ao_espaco_e_volta_a_largura_escolhida()
+    {
+        Assert.Equal(500, JanelaGuardada.ColunaQueCede(500, 196, 900));
+
+        // janela estreita: fica com o que couber, mas não abaixo do mínimo da coluna
+        Assert.Equal(346, JanelaGuardada.ColunaQueCede(500, 196, 346));
+        Assert.Equal(196, JanelaGuardada.ColunaQueCede(500, 196, 100));
+    }
+
+    [Fact]
     public Task Guardar_a_janela_antes_de_ler_o_workspace_nao_grava_nada() => Com(home =>
     {
         // um workspace com repositório no disco; a janela fecha antes do InitAsync
@@ -113,12 +123,12 @@ public class JanelaEHistoricoTests
     public Task Janela_abre_no_tamanho_guardado_centralizada_e_guarda_ao_fechar() => Com(async _ =>
     {
         var ws = new Workspace();
-        ws.Settings.JanelaLargura = 1100;
+        ws.Settings.JanelaLargura = 1300;
         ws.Settings.JanelaAltura = 700;
         WorkspaceStore.Save(ws);
 
         var janela = new MainWindow();
-        Assert.Equal((1100, 700), (janela.Width, janela.Height));
+        Assert.Equal((1300, 700), (janela.Width, janela.Height));
         Assert.Equal(WindowStartupLocation.CenterScreen, janela.WindowStartupLocation);
         Assert.Equal(WindowState.Normal, janela.WindowState);
 
@@ -130,11 +140,11 @@ public class JanelaEHistoricoTests
         // fechou maximizada: reabre maximizada, e o tamanho normal de antes fica guardado
         var lido = WorkspaceStore.Load().Settings;
         Assert.True(lido.JanelaMaximizada);
-        Assert.Equal((1100, 700), (lido.JanelaLargura, lido.JanelaAltura));
+        Assert.Equal((1300, 700), (lido.JanelaLargura, lido.JanelaAltura));
 
         var outra = new MainWindow();
         Assert.Equal(WindowState.Maximized, outra.WindowState);
-        Assert.Equal((1100, 700), (outra.Width, outra.Height));
+        Assert.Equal((1300, 700), (outra.Width, outra.Height));
     });
 
     // -------------------------------------------------------------- histórico
@@ -157,11 +167,6 @@ public class JanelaEHistoricoTests
         return dir;
     }
 
-    private static async Task Esperar(Func<bool> condicao)
-    {
-        for (var i = 0; i < 100 && !condicao(); i++) await Task.Delay(50);
-    }
-
     [Fact]
     public Task Historico_abre_no_commit_mais_recente_com_o_detalhe_carregado() => Com(async home =>
     {
@@ -171,7 +176,7 @@ public class JanelaEHistoricoTests
         await vm.LoadAsync();
 
         Assert.Equal("terceiro", vm.SelectedCommit?.Subject);
-        await Esperar(() => vm.HasDetail);
+        await Espera.Ate(() => vm.HasDetail);
         Assert.True(vm.HasDetail);
         Assert.Equal("terceiro", vm.DetailSubject);
     });
@@ -191,6 +196,32 @@ public class JanelaEHistoricoTests
         vm.Busca = "segundo";
         await vm.LoadAsync();
         Assert.Equal("segundo", vm.SelectedCommit?.Subject);
+    });
+
+    [Fact]
+    public Task Recarga_automatica_so_troca_a_lista_quando_o_log_mudou() => Com(async home =>
+    {
+        var dir = await RepoComTresCommits(home);
+        var vm = new HistoryViewModel(new Repo { Id = "r", Name = "Demo", Path = dir }, new MainViewModel(new FakeDialogs()), 50, split: true);
+        await vm.LoadAsync();
+        vm.SelectedCommit = vm.Commits.Single(c => c.Subject == "primeiro");
+
+        // arquivo salvo no editor não muda o log: a lista (e a rolagem) fica como está
+        var antes = vm.Commits;
+        File.WriteAllText(Path.Combine(dir, "a.txt"), "editando\n");
+        await vm.LoadAsync(soSeMudou: true);
+        Assert.Same(antes, vm.Commits);
+
+        // tag nova ou commit feito por fora aparecem sem trocar de aba
+        await Git(dir, "tag", "v1");
+        await vm.LoadAsync(soSeMudou: true);
+        Assert.NotSame(antes, vm.Commits);
+        Assert.Contains("tag: v1", vm.Commits[0].Commit.Refs);
+
+        await Git(dir, "commit", "-qam", "quarto");
+        await vm.LoadAsync(soSeMudou: true);
+        Assert.Equal("quarto", vm.Commits[0].Subject);
+        Assert.Equal("primeiro", vm.SelectedCommit?.Subject);
     });
 
     [Fact]

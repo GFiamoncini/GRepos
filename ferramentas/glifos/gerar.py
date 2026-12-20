@@ -38,13 +38,65 @@ BASE = f"https://raw.githubusercontent.com/microsoft/fluentui-system-icons/{VERS
 GLIFOS = {
     0xE70D: "chevron_down_20_regular",          # ChevronDown
     0xE70E: "chevron_up_20_regular",            # ChevronUp
+    0xE70F: "edit_20_regular",                  # Edit
     0xE710: "add_20_regular",                   # Add
+    0xE711: "dismiss_20_regular",               # Cancel
     0xE713: "settings_20_regular",              # Settings
+    0xE71A: "stop_20_regular",                  # Stop
+    0xE721: "search_20_regular",                # Search
+    0xE723: "attach_20_regular",                # Attach
     0xE72C: "arrow_clockwise_20_regular",       # Refresh
+    0xE72D: "share_20_regular",                 # Share
+    0xE72E: "lock_closed_20_regular",           # Lock
+    0xE733: "prohibited_20_regular",            # Blocked
+    0xE736: "book_open_20_regular",             # ReadingMode
+    0xE738: "subtract_20_regular",              # Remove
+    0xE73E: "checkmark_20_regular",             # CheckMark
+    0xE74A: "arrow_up_20_regular",              # Up
+    0xE74B: "arrow_down_20_regular",            # Down
+    0xE74D: "delete_20_regular",                # Delete
+    0xE74E: "save_20_regular",                  # Save
+    0xE751: "arrow_enter_left_20_regular",      # ReturnKey
+    0xE756: "window_console_20_regular",        # CommandPrompt
+    0xE762: "multiselect_ltr_20_regular",       # MultiSelect
     0xE76C: "chevron_right_20_regular",         # ChevronRight
+    0xE771: "paint_brush_20_regular",           # Personalize
+    0xE774: "globe_20_regular",                 # Globe
+    0xE777: "arrow_reset_20_regular",           # UpdateRestore
+    0xE77B: "person_20_regular",                # Contact
+    0xE783: "error_circle_20_regular",          # Error
+    0xE786: "slide_play_20_regular",            # Slideshow
+    0xE790: "color_20_regular",                 # Color
+    0xE7A7: "arrow_undo_20_regular",            # Undo
+    0xE7B8: "box_20_regular",                   # Package
+    0xE7BA: "warning_20_regular",               # Warning
     0xE80F: "home_20_regular",                  # Home
+    0xE81C: "history_20_regular",               # History
+    0xE838: "folder_open_20_regular",           # FolderOpen
+    0xE845: "arrow_hook_up_left_20_regular",    # RevToggleKey (o Reverter)
+    0xE890: "eye_20_regular",                   # View
     0xE895: "arrow_sync_20_regular",            # Sync
+    0xE896: "arrow_download_20_regular",        # Download
+    0xE898: "arrow_upload_20_regular",          # Upload
+    0xE8A5: "document_20_regular",              # Document
+    0xE8A7: "open_20_regular",                  # OpenInNewWindow
+    0xE8AB: "arrow_swap_20_regular",            # Switch
+    0xE8B3: "select_all_on_20_regular",         # SelectAll
+    0xE8B7: "folder_20_regular",                # Folder
+    0xE8BD: "chat_20_regular",                  # Message
+    0xE8C8: "copy_20_regular",                  # Copy
+    0xE8CB: "arrow_sort_20_regular",            # Sort
+    0xE8EC: "tag_20_regular",                   # Tag
+    0xE8EE: "arrow_repeat_all_20_regular",      # RepeatAll
+    0xE8F0: "directions_20_regular",            # Directions
+    0xE8F1: "library_20_regular",               # Library
     0xE8F4: "folder_add_20_regular",            # NewFolder
+    0xE90F: "wrench_20_regular",                # Repair
+    0xE943: "braces_20_regular",                # Code
+    0xE946: "info_20_regular",                  # Info
+    0xEA3C: "merge_20_regular",                 # MergeCall (o Mesclar)
+    0xEA3D: "arrow_routing_20_regular",         # PrivateCall (o cherry-pick)
+    0xF003: "branch_20_regular",                # Relationship (a branch)
 }
 
 EM = 2048

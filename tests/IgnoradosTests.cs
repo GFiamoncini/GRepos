@@ -235,6 +235,46 @@ public class IgnoradosTests
 
     // --------------------------------------------------------------------- tela
 
+    /// <summary>A lixeira do stash pergunta antes: cancelar mantém o stash, confirmar o apaga.</summary>
+    [AvaloniaFact]
+    public async Task Excluir_stash_pede_confirmacao()
+    {
+        var dir = await NovoRepo();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "a.txt"), "alterado\n");
+            await GitService.StashPushAsync(dir, "guardado", false);
+
+            var janela = new StashWindow(new MainViewModel(new FakeDialogs()), Repo(dir));
+            janela.Show();
+            var lista = janela.GetVisualDescendants().OfType<ListBox>().Single();
+            await Espera.Ate(() => lista.ItemCount == 1);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            void Responder(string botao)
+            {
+                Clicar(lista.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("vermelho")));
+                var pergunta = Assert.IsType<ConfirmWindow>(Assert.Single(janela.OwnedWindows));
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Clicar(pergunta.GetVisualDescendants().OfType<Button>().Single(b => UiSmokeTests.TextoDo(b) == botao));
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            }
+
+            Responder("Cancelar");
+            Assert.Empty(janela.OwnedWindows);
+            Assert.Single(await GitService.StashesAsync(dir));
+
+            Responder("Excluir");
+            await Espera.Ate(() => lista.ItemCount == 0);
+            Assert.Empty(await GitService.StashesAsync(dir));
+            janela.Close();
+        }
+        finally { Limpar(dir); }
+
+        static void Clicar(Button b) =>
+            b.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    }
+
     [AvaloniaFact]
     public async Task Janela_de_ignorados_monta_com_a_lista()
     {

@@ -1,3 +1,7 @@
+## 1.0.0.43 — 25/12/2026
+- **Editar grupo nas Configurações**: a janela abre por cima, já com o foco no nome, e uma só de cada vez. Antes ela ficava escondida atrás das Configurações, e cada clique abria mais uma. O mesmo foi corrigido em **Subgrupo**, no **Remover da lista** do repositório, no **Procurar** ao adicionar um repositório e nas confirmações da **Esteira** e dos **Pull requests**.
+- **Stash**: a lixeira pergunta antes de excluir, mostrando qual stash é. Antes ele era apagado na hora.
+
 ## 1.0.0.42 — 20/12/2026
 - Esta versão traz tudo o que saiu no GRepos original (GFBmsoft/GRepos) até 15/12, no Windows e no Linux. As novidades estão abaixo.
 - **Preferências viraram Configurações**, no visual do GNotas e do GTerm: cada seção com o seu ícone, a escolhida num cartão e, embaixo de cada campo, uma explicação do que ele faz. Tema, densidade, estilo da árvore e a aba que abre primeiro viraram botões lado a lado. O botão fica no rodapé da lista de repositórios, com o nome escrito.

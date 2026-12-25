@@ -1887,7 +1887,13 @@ public sealed class StashWindow : DialogWindow
             Grid.SetColumn(drop, 2);
 
             apply.Click += async (_, _) => await RunAsync(() => GitService.StashApplyAsync(_repo.Path, s.Index, true));
-            drop.Click += async (_, _) => await RunAsync(() => GitService.StashDropAsync(_repo.Path, s.Index));
+            drop.Click += async (_, _) =>
+            {
+                var ok = await new ConfirmWindow("Excluir stash",
+                    $"Excluir \"{s.Label} — {s.Subject}\"?\n\nAs alterações guardadas nele serão perdidas.",
+                    "Excluir", perigo: true).ShowDialog<bool>(this);
+                if (ok) await RunAsync(() => GitService.StashDropAsync(_repo.Path, s.Index));
+            };
 
             row.Children.Add(text);
             row.Children.Add(apply);

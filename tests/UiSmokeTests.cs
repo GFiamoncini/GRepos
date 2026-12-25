@@ -70,6 +70,43 @@ public class UiSmokeTests
         janela.Close();
     }
 
+    /// <summary>
+    /// Diálogo pedido de dentro de outro é filho do que está por cima, com o foco no campo: filho da
+    /// principal, o Editar grupo abria atrás das Configurações, e cada clique abria mais um.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task Dialogo_aberto_de_outro_fica_por_cima_dele()
+    {
+        var principal = new MainWindow();
+        principal.Show();
+        await principal.Carga;
+        var main = (MainViewModel)principal.DataContext!;
+
+        var configuracoes = principal.ShowSettingsAsync(main);
+        var janela = Assert.IsType<SettingsWindow>(Assert.Single(principal.OwnedWindows));
+
+        var edicao = principal.ShowGrupoAsync("Editar grupo", "Fiscal", "#1F9D55", null, System.Array.Empty<Services.GrupoNaArvore>());
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Single(principal.OwnedWindows);
+        var grupo = Assert.IsType<GroupWindow>(Assert.Single(janela.OwnedWindows));
+        Assert.Equal("Fiscal", Assert.IsType<TextBox>(grupo.FocusManager!.GetFocusedElement()).Text);
+
+        grupo.Close();
+        Assert.Null(await edicao);
+        Assert.Same(janela, principal.Dono);
+
+        janela.Close();
+        await configuracoes;
+        Assert.Same(principal, principal.Dono);
+
+        // a paleta fecha ao perder o foco: não pode ser dona de ninguém
+        var paleta = principal.ShowPaletaAsync(new PaletaViewModel(System.Array.Empty<Services.ItemDaPaleta>()));
+        Assert.Same(principal, principal.Dono);
+        foreach (var j in principal.OwnedWindows.ToList()) j.Close();
+        await paleta;
+        principal.Close();
+    }
+
     /// <summary>Uma seção por vez: escolher na lista troca o painel, e as outras ficam escondidas.</summary>
     [AvaloniaFact]
     public void Preferencias_mostra_so_a_secao_escolhida()

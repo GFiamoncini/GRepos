@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -346,15 +347,31 @@ public partial class MainWindow : Window, IDialogService
 
     // ------------------------------------------------------- IDialogService
 
+    /// <summary>
+    /// A janela aberta por cima de todas: é ela a dona do próximo diálogo. Com a principal de dona,
+    /// o diálogo pedido de dentro de outro (editar grupo nas Configurações) abria atrás dele, sem
+    /// foco, e o de cima seguia clicável: cada clique abria mais um. A paleta não serve de dona:
+    /// ela fecha ao perder o foco e levaria o diálogo junto.
+    /// </summary>
+    internal Window Dono
+    {
+        get
+        {
+            Window dono = this;
+            while (dono.OwnedWindows.LastOrDefault(j => j.IsVisible && j is not PaletaWindow) is { } filha) dono = filha;
+            return dono;
+        }
+    }
+
     public Task<bool> ConfirmAsync(string title, string message) =>
-        new ConfirmWindow(title, message).ShowDialog<bool>(this);
+        new ConfirmWindow(title, message).ShowDialog<bool>(Dono);
 
     public Task<bool> ConfirmarComAvisoAsync(string title, string aviso, string message) =>
-        new ConfirmWindow(title, message, aviso: aviso).ShowDialog<bool>(this);
+        new ConfirmWindow(title, message, aviso: aviso).ShowDialog<bool>(Dono);
 
     public async Task<string?> PickFolderAsync(string title)
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var folders = await Dono.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = title,
             AllowMultiple = false,
@@ -363,73 +380,73 @@ public partial class MainWindow : Window, IDialogService
     }
 
     public Task<string?> PromptAsync(string title, string label, string initial = "") =>
-        new PromptWindow(title, label, initial).ShowDialog<string?>(this);
+        new PromptWindow(title, label, initial).ShowDialog<string?>(Dono);
 
     public async Task<(string Nome, string Cor)?> ShowGroupAsync(string titulo, string nome, string cor)
     {
-        var r = await new GroupWindow(titulo, nome, cor).ShowDialog<GroupResult?>(this);
+        var r = await new GroupWindow(titulo, nome, cor).ShowDialog<GroupResult?>(Dono);
         return r is null ? null : (r.Nome, r.Cor);
     }
 
     public async Task<(string Nome, string Cor, string? PaiId)?> ShowGrupoAsync(
         string titulo, string nome, string cor, string? paiId, IReadOnlyList<GrupoNaArvore> pais)
     {
-        var r = await new GroupWindow(titulo, nome, cor, paiId, pais).ShowDialog<GroupResult?>(this);
+        var r = await new GroupWindow(titulo, nome, cor, paiId, pais).ShowDialog<GroupResult?>(Dono);
         return r is null ? null : (r.Nome, r.Cor, r.PaiId);
     }
 
-    public Task ShowAddRepoAsync(MainViewModel main) => new AddRepoWindow(main, this).ShowDialog(this);
+    public Task ShowAddRepoAsync(MainViewModel main) => new AddRepoWindow(main, this).ShowDialog(Dono);
 
     public Task ShowRepoConfigAsync(MainViewModel main, Repo repo) =>
-        new RepoConfigWindow(main, repo, this).ShowDialog(this);
+        new RepoConfigWindow(main, repo, this).ShowDialog(Dono);
 
     public async Task ShowSettingsAsync(MainViewModel main)
     {
-        await new SettingsWindow(main).ShowDialog(this);
+        await new SettingsWindow(main).ShowDialog(Dono);
         ApplyTheme(main.Settings);
     }
 
     public Task ShowBranchesAsync(MainViewModel main, Repo repo) =>
-        new BranchesWindow(main, repo).ShowDialog(this);
+        new BranchesWindow(main, repo).ShowDialog(Dono);
 
-    public Task ShowNovidadesAsync() => new NovidadesWindow().ShowDialog(this);
+    public Task ShowNovidadesAsync() => new NovidadesWindow().ShowDialog(Dono);
 
     public Task ShowEsteiraAsync(string slug, string branch, string usuario, string repoNome, int visiveis) =>
-        new EsteiraWindow(slug, branch, usuario, repoNome, this, visiveis).ShowDialog(this);
+        new EsteiraWindow(slug, branch, usuario, repoNome, this, visiveis).ShowDialog(Dono);
 
-    public Task ShowIssuesAsync(IssuesViewModel vm) => new IssuesWindow(vm).ShowDialog(this);
+    public Task ShowIssuesAsync(IssuesViewModel vm) => new IssuesWindow(vm).ShowDialog(Dono);
 
-    public Task ShowCompararAsync(CompararViewModel vm) => new CompararWindow(vm).ShowDialog(this);
+    public Task ShowCompararAsync(CompararViewModel vm) => new CompararWindow(vm).ShowDialog(Dono);
 
-    public Task ShowLoteAsync(LoteViewModel vm) => new LoteWindow(vm).ShowDialog(this);
+    public Task ShowLoteAsync(LoteViewModel vm) => new LoteWindow(vm).ShowDialog(Dono);
 
     public Task ShowWorktreesAsync(MainViewModel main, Repo repo) =>
-        new WorktreesWindow(main, repo).ShowDialog(this);
+        new WorktreesWindow(main, repo).ShowDialog(Dono);
 
-    public Task ShowPaletaAsync(PaletaViewModel vm) => new PaletaWindow(vm).ShowDialog(this);
+    public Task ShowPaletaAsync(PaletaViewModel vm) => new PaletaWindow(vm).ShowDialog(Dono);
 
-    public Task ShowConflitoAsync(ConflitoViewModel vm) => new ConflitoWindow(vm).ShowDialog(this);
+    public Task ShowConflitoAsync(ConflitoViewModel vm) => new ConflitoWindow(vm).ShowDialog(Dono);
 
     public Task ShowPullRequestsAsync(PullRequestsViewModel vm) =>
-        new PullRequestsWindow(vm).ShowDialog(this);
+        new PullRequestsWindow(vm).ShowDialog(Dono);
 
-    public Task ShowReleasesAsync(ReleasesViewModel vm) => new ReleasesWindow(vm).ShowDialog(this);
+    public Task ShowReleasesAsync(ReleasesViewModel vm) => new ReleasesWindow(vm).ShowDialog(Dono);
 
-    public Task ShowPublicarRepoAsync(PublicarRepoViewModel vm) => new PublicarRepoWindow(vm).ShowDialog(this);
+    public Task ShowPublicarRepoAsync(PublicarRepoViewModel vm) => new PublicarRepoWindow(vm).ShowDialog(Dono);
 
-    public Task ShowSegredosAsync(SegredosViewModel vm) => new SegredosWindow(vm).ShowDialog(this);
+    public Task ShowSegredosAsync(SegredosViewModel vm) => new SegredosWindow(vm).ShowDialog(Dono);
 
-    public Task ShowBuscaAsync(BuscaViewModel vm) => new BuscaWindow(vm).ShowDialog(this);
+    public Task ShowBuscaAsync(BuscaViewModel vm) => new BuscaWindow(vm).ShowDialog(Dono);
 
     public Task ShowStashAsync(MainViewModel main, Repo repo) =>
-        new StashWindow(main, repo).ShowDialog(this);
+        new StashWindow(main, repo).ShowDialog(Dono);
 
     public Task ShowFileHistoryAsync(Repo repo, string caminho, bool blame, bool split) =>
-        new FileHistoryWindow(repo, caminho, blame, split).ShowDialog(this);
+        new FileHistoryWindow(repo, caminho, blame, split).ShowDialog(Dono);
 
     public Task ShowIgnoradosAsync(MainViewModel main, Repo repo) =>
-        new IgnoradosWindow(main, repo).ShowDialog(this);
+        new IgnoradosWindow(main, repo).ShowDialog(Dono);
 
     public Task ShowRebaseAsync(MainViewModel main, Repo repo, string hash) =>
-        new RebaseWindow(main, repo, hash).ShowDialog(this);
+        new RebaseWindow(main, repo, hash).ShowDialog(Dono);
 }

@@ -175,6 +175,9 @@ public sealed partial class ReleasesViewModel : ObservableObject
     /// <summary>Zero é release nova; senão, o id da que está sendo editada.</summary>
     private long _formId;
 
+    /// <summary>A que este formulário já criou no GitHub: se um envio falhar, salvar de novo continua nela.</summary>
+    private long _criadaId;
+
     public bool Nova => _formId == 0;
     public string FormCabecalho => Nova ? "NOVA RELEASE" : $"EDITAR {Selecionada?.Tag}";
     public string SalvarRotulo => Nova ? (FormRascunho ? "Salvar rascunho" : "Publicar release") : "Salvar";
@@ -247,6 +250,7 @@ public sealed partial class ReleasesViewModel : ObservableObject
 
     private void AbrirForm()
     {
+        _criadaId = 0;
         Editando = true;
         foreach (var p in new[] { nameof(Nova), nameof(FormCabecalho), nameof(SalvarRotulo), nameof(TagNova) })
             OnPropertyChanged(p);
@@ -330,9 +334,14 @@ public sealed partial class ReleasesViewModel : ObservableObject
 
                 // com arquivos, nasce rascunho e só é publicada depois que eles subirem
                 var publicarDepois = arquivos.Count > 0 && !FormRascunho;
+                var alvo = TagNova ? FormAlvo : "";
                 Progresso = "Criando a release…";
-                salva = await GitHubService.CriarReleaseAsync(_slug, tag, TagNova ? FormAlvo : "", FormTitulo,
-                    FormNotas, FormRascunho || publicarDepois, FormPreRelease, _usuario);
+                salva = _criadaId == 0
+                    ? await GitHubService.CriarReleaseAsync(_slug, tag, alvo, FormTitulo,
+                        FormNotas, FormRascunho || publicarDepois, FormPreRelease, _usuario)
+                    : await GitHubService.EditarReleaseAsync(_slug, _criadaId, tag, FormTitulo,
+                        FormNotas, FormRascunho || publicarDepois, FormPreRelease, _usuario, alvo);
+                _criadaId = salva?.Id ?? _criadaId;
 
                 if (salva is not null) await EnviarAsync(salva.Id, arquivos);
                 if (salva is not null && publicarDepois)
@@ -356,6 +365,12 @@ public sealed partial class ReleasesViewModel : ObservableObject
         catch (Exception e)
         {
             Erro = e.Message;
+            if (_criadaId != 0)
+            {
+                // quem desistir do formulário acha na lista o rascunho que ficou no GitHub
+                try { await RecarregarAsync(_criadaId); }
+                catch (Exception) { /* vale o erro do envio, já na tela */ }
+            }
         }
         finally
         {
@@ -370,6 +385,9 @@ public sealed partial class ReleasesViewModel : ObservableObject
         {
             Progresso = $"Enviando {i + 1} de {arquivos.Count}: {Path.GetFileName(arquivos[i])}…";
             await GitHubService.AnexarAsync(_slug, releaseId, arquivos[i], _usuario);
+
+            // o que já subiu sai do formulário: salvar de novo após uma falha manda só o que faltou
+            FormArquivos = new ObservableCollection<AnexoViewModel>(FormArquivos.Where(a => a.Caminho != arquivos[i]));
         }
     }
 

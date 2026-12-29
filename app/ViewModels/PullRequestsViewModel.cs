@@ -1162,14 +1162,16 @@ public sealed partial class PullRequestsViewModel : ObservableObject
         var item = Selecionada;
         if (item is null || !PodeTrazer) return;
 
-        var deFork = item.Pr.OrigemRepo.Length > 0 &&
-                     !item.Pr.OrigemRepo.Equals(_ctx.Slug, StringComparison.OrdinalIgnoreCase);
+        // origem vazia é fork apagado: a branch dele não está no remoto, e uma daqui com o
+        // mesmo nome (main, patch-1) seria outro conteúdo
+        var deFork = !item.Pr.OrigemRepo.Equals(_ctx.Slug, StringComparison.OrdinalIgnoreCase);
+        var fork = item.Pr.OrigemRepo.Length > 0 ? item.Pr.OrigemRepo : "já apagado";
         var branch = deFork ? $"pr/{item.Pr.Numero}" : item.Pr.Origem;
 
         if (_dialogs is not null && !await _dialogs.ConfirmAsync(
                 "Trazer para a máquina",
                 $"Trazer {item.Numero} \"{item.Titulo}\" e mudar o repositório para a branch {branch}?\n\n" +
-                (deFork ? $"O PR vem de um fork ({item.Pr.OrigemRepo}); a branch local se chama {branch}.\n" : "") +
+                (deFork ? $"O PR vem de um fork ({fork}); a branch local se chama {branch}.\n" : "") +
                 "Se ela já existe aqui, é só avançada; alterações não salvas vão junto para ela."))
             return;
 

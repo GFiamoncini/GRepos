@@ -295,10 +295,19 @@ public static partial class GitHubService
         return true;
     }
 
+    /// <summary>Nos testes, responde no lugar do GitHub.</summary>
+    internal static Func<HttpRequestMessage, HttpResponseMessage>? RedeDeTeste;
+
+    private sealed class Rede : HttpClientHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, System.Threading.CancellationToken ct) =>
+            RedeDeTeste is { } responder ? Task.FromResult(responder(req)) : base.SendAsync(req, ct);
+    }
+
     private static HttpClient CriarCliente()
     {
         // o prazo de verdade é por tentativa, no PrazoHttp; este é só o teto geral
-        var http = new HttpClient(new PrazoHttp(new HttpClientHandler())) { Timeout = TimeSpan.FromSeconds(60) };
+        var http = new HttpClient(new PrazoHttp(new Rede())) { Timeout = TimeSpan.FromSeconds(60) };
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("GRepos", "1.0"));
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return http;
@@ -463,8 +472,7 @@ public static partial class GitHubService
 
         // Um helper que existe e não guarda (chaveiro indisponível, por exemplo) dá no
         // mesmo, e só a leitura de volta mostra: é a mesma consulta que o envio fará.
-        Tokens.TryRemove(usuario.Trim(), out _);
-        Cache.Clear();
+        await EsquecerTokenAsync(usuario.Trim());
         if (string.IsNullOrEmpty(await TokenAsync(usuario.Trim())))
             throw new InvalidOperationException(
                 $"O gerenciador de credenciais do git ({helper}) não guardou o token: ao consultar " +
@@ -479,7 +487,20 @@ public static partial class GitHubService
             $"protocol=https\nhost=github.com\nusername={usuario.Trim()}\n\n",
             ("GCM_INTERACTIVE", "never"), ("GIT_TERMINAL_PROMPT", "0"));
 
-        Tokens.TryRemove(usuario.Trim(), out _);
+        await EsquecerTokenAsync(usuario.Trim());
+    }
+
+    /// <summary>
+    /// A credencial mudou: o token em memória não vale mais. Uma busca que já estava em curso
+    /// leu a credencial de antes, então espera ela acabar, senão gravaria o antigo por cima.
+    /// </summary>
+    private static async Task EsquecerTokenAsync(string usuario)
+    {
+        Task<string?>? emCurso;
+        lock (TravaDosTokens) TokensEmBusca.TryGetValue(usuario, out emCurso);
+        if (emCurso is not null) await emCurso;
+
+        Tokens.TryRemove(usuario, out _);
         Cache.Clear();
     }
 
@@ -1334,8 +1355,10 @@ public static partial class GitHubService
 
         if (Tem("tag_name already_exists"))
             return "já existe uma release com essa tag. Edite a que existe.";
-        if (Tem("already exists"))
+        if (Tem("pull request already exists"))
             return "já existe um pull request aberto desta branch para o mesmo destino.";
+        if (Tem("already exists"))
+            return "esse nome já está em uso.";
         if (Tem("No commits between"))
             return "não há commits de diferença entre a origem e o destino.";
         if (Tem("head invalid"))

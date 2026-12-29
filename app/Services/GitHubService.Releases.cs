@@ -22,7 +22,7 @@ public static partial class GitHubService
 
     private static HttpClient CriarClienteLongo()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        var http = new HttpClient(new Rede()) { Timeout = TimeSpan.FromMinutes(30) };
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("GRepos", "1.0"));
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return http;
@@ -41,22 +41,22 @@ public static partial class GitHubService
     {
         if (string.IsNullOrWhiteSpace(tag)) throw new InvalidOperationException("Informe a tag da release.");
 
-        object corpo = string.IsNullOrWhiteSpace(alvo)
+        var json = await EscreverPrAsync(HttpMethod.Post, $"https://api.github.com/repos/{slug}/releases",
+            CorpoDaRelease(tag, alvo, titulo, notas, rascunho, preRelease), usuario, "criar a release", PermissaoDeConteudo);
+        return LerRelease(json);
+    }
+
+    private static object CorpoDaRelease(string tag, string alvo, string titulo, string notas, bool rascunho, bool preRelease) =>
+        string.IsNullOrWhiteSpace(alvo)
             ? new { tag_name = tag.Trim(), name = titulo.Trim(), body = notas, draft = rascunho, prerelease = preRelease }
             : new { tag_name = tag.Trim(), target_commitish = alvo.Trim(), name = titulo.Trim(), body = notas,
                     draft = rascunho, prerelease = preRelease };
 
-        var json = await EscreverPrAsync(HttpMethod.Post, $"https://api.github.com/repos/{slug}/releases",
-            corpo, usuario, "criar a release", PermissaoDeConteudo);
-        return LerRelease(json);
-    }
-
     public static async Task<Release?> EditarReleaseAsync(string slug, long id, string tag, string titulo,
-        string notas, bool rascunho, bool preRelease, string usuario = "")
+        string notas, bool rascunho, bool preRelease, string usuario = "", string alvo = "")
     {
         var json = await EscreverPrAsync(HttpMethod.Patch, $"https://api.github.com/repos/{slug}/releases/{id}",
-            new { tag_name = tag.Trim(), name = titulo.Trim(), body = notas, draft = rascunho, prerelease = preRelease },
-            usuario, "salvar a release", PermissaoDeConteudo);
+            CorpoDaRelease(tag, alvo, titulo, notas, rascunho, preRelease), usuario, "salvar a release", PermissaoDeConteudo);
         return LerRelease(json);
     }
 

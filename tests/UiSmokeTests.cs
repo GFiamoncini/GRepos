@@ -2138,6 +2138,34 @@ public class UiSmokeTests
         window.Close();
     }
 
+    /// <summary>No terminal o F5 é do programa aberto nele (mc, htop); no resto da janela, do GRepos.</summary>
+    [AvaloniaFact]
+    public void F5_no_terminal_vai_para_o_programa_e_fora_dele_atualiza()
+    {
+        var modelo = new AvaloniaTerminal.TerminalControlModel();
+        var enviado = new System.Collections.Generic.List<byte>();
+        modelo.UserInput += b => enviado.AddRange(b);
+        var terminal = new AvaloniaTerminal.TerminalControl { Model = modelo };
+
+        var window = new MainWindow();
+        window.Show();
+        window.FindControl<Grid>("Layout")!.Children.Add(terminal);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        terminal.Focus();
+        window.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
+        Assert.Equal("\x1b[15~", System.Text.Encoding.ASCII.GetString(enviado.ToArray()));
+
+        var doApp = false;
+        window.AddHandler(InputElement.KeyDownEvent, (_, e) => doApp = e.Key == Key.F5 && e.Handled,
+            Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        window.FindControl<TextBox>("CaixaFiltro")!.Focus();
+        window.KeyPressQwerty(PhysicalKey.F5, RawInputModifiers.None);
+        Assert.True(doApp);
+
+        window.Close();
+    }
+
     /// <summary>
     /// Grupos por pasta com itens: o template do item mora dentro do template do grupo
     /// e pega o comando da janela — binding errado ali só aparece com a lista montada.

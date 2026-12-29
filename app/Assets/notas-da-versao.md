@@ -1,3 +1,11 @@
+## 1.0.0.44 — 29/12/2026
+- **F5 no terminal embutido** vai para o programa que está aberto nele, como o `mc` e o `htop`. No resto da janela ele continua obtendo do remoto e recarregando o repositório.
+- **Trazer para a máquina** funciona em pull request de fork que já foi apagado. Antes, se o repositório tivesse uma branch com o mesmo nome, era ela que vinha no lugar.
+- **Releases**: se o envio de um arquivo falhar, salvar de novo continua na mesma release e manda só o que faltou. Antes ficava um rascunho perdido no GitHub, e a nova tentativa criava outro.
+- **Variáveis do GitHub Actions**: a janela mostra todas. Antes ela parava nas 30 primeiras, e gravar uma das outras dava erro.
+- **Publicar no GitHub** com um nome que já existe na conta avisa que o nome está em uso, em vez de falar de um pull request aberto.
+- **Contas**: salvar o token enquanto o app consultava a mesma conta podia dizer que ele não foi guardado, mesmo tendo sido.
+
 ## 1.0.0.43 — 25/12/2026
 - **Editar grupo nas Configurações**: a janela abre por cima, já com o foco no nome, e uma só de cada vez. Antes ela ficava escondida atrás das Configurações, e cada clique abria mais uma. O mesmo foi corrigido em **Subgrupo**, no **Remover da lista** do repositório, no **Procurar** ao adicionar um repositório e nas confirmações da **Esteira** e dos **Pull requests**.
 - **Stash**: a lixeira pergunta antes de excluir, mostrando qual stash é. Antes ele era apagado na hora.

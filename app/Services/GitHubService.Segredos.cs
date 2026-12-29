@@ -46,9 +46,19 @@ public static partial class GitHubService
         LerItensDeActions(await BaixarAsync(
             $"https://api.github.com/repos/{slug}/actions/secrets?per_page=100", usuario, "os segredos"), "secrets");
 
-    public static async Task<List<ItemDeActions>> VariaveisAsync(string slug, string usuario) =>
-        LerItensDeActions(await BaixarAsync(
-            $"https://api.github.com/repos/{slug}/actions/variables?per_page=30", usuario, "as variáveis"), "variables");
+    /// <summary>Todas as variáveis: a API entrega no máximo 30 por página.</summary>
+    public static async Task<List<ItemDeActions>> VariaveisAsync(string slug, string usuario)
+    {
+        var todas = new List<ItemDeActions>();
+        for (var pagina = 1; ; pagina++)
+        {
+            var lidas = LerItensDeActions(await BaixarAsync(
+                $"https://api.github.com/repos/{slug}/actions/variables?per_page=30&page={pagina}",
+                usuario, "as variáveis"), "variables");
+            todas.AddRange(lidas);
+            if (lidas.Count < 30) return todas.OrderBy(v => v.Nome, StringComparer.Ordinal).ToList();
+        }
+    }
 
     public static List<ItemDeActions> LerItensDeActions(string json, string campo)
     {

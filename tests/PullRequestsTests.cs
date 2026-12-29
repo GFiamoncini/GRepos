@@ -75,6 +75,8 @@ public class PullRequestsTests
 
     [Theory]
     [InlineData(422, """{"message":"Validation Failed","errors":[{"message":"A pull request already exists for bm:imp/x."}]}""", "já existe um pull request")]
+    [InlineData(422, """{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","field":"name","message":"name already exists on this account"}]}""", "esse nome já está em uso")]
+    [InlineData(409, """{"message":"Already exists - Variable already exists"}""", "esse nome já está em uso")]
     [InlineData(422, """{"message":"Validation Failed","errors":[{"message":"No commits between develop and imp/x"}]}""", "não há commits de diferença")]
     [InlineData(422, """{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"head","code":"invalid"}]}""", "não existe no GitHub")]
     [InlineData(405, """{"message":"Pull Request is not mergeable"}""", "não pode ser mesclado")]
